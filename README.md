@@ -409,7 +409,7 @@ web/
 
 已实测：
 
-- `go test ./...`：9 个测试包、95 个顶层测试；除 `internal/checkin` 的 `TestServiceWechatSessionCheckin` 外全部通过（该测试写死了 `_sop_session_` 的过期时间 `2026-10-28`，而 `WechatSession` 用当前时间判断过期，属于既有测试的日期问题，与本次改动无关）。覆盖 SQLite store（含会话表）、跨用户隔离与旧数据迁移、RSA、上游客户端、微信扫码、打卡编排、调度、HTTP API、位置目录、OAA 认证客户端、OIDC 客户端。
+- `go test ./...`：9 个测试包、95 个顶层测试，全部通过。覆盖 SQLite store（含会话表）、跨用户隔离与旧数据迁移、RSA、上游客户端、微信扫码、打卡编排、调度、HTTP API、位置目录、OAA 认证客户端、OIDC 客户端。
 - `go vet ./...`：通过。
 - `go test -race ./...`：通过（2026-10-27 记录；本次新增的 OIDC / 会话逻辑未单独跑 race）。
 - 位置目录：从源码提取 141 个点（宜宾 74、李白河 47、汇东 20）；逐点校验地址、经纬度与原始 `location` JSON 一致；服务层断言实际提交的点来自所选校区。
@@ -429,7 +429,6 @@ web/
 
 - **没有使用真实 OAA 账号和真实 UIAS 密码账号完成登录与真实打卡提交**。OAA、qfhy 扫码和 UIAS 登录均用本地 mock 验收；真实的扫码需要你打开页面用微信扫描，真实打卡需要当天存在的待签到任务。
 - **OIDC 登录没有在浏览器里用真实 OAA 账号走完整个回调**。线上只核对了 discovery、`suse_checkin` 应用信息（scope 含 `level`）和授权端点对 `https://checkin.suseoaa.com/api/auth/oidc/callback` 的跳转；换码、验签、userinfo 与会话由本地 mock OIDC 覆盖。部署后请实际点一次“使用 SUSE OAA 账号登录”确认。
-- `internal/checkin` 的 `TestServiceWechatSessionCheckin` 写死了 2026-10-28 的 JWT 过期时间，当前日期下会失败，需要改成相对时间（本次未修改）。
 - 无法验证学校端是否接受随机选出的具体点位；如果签到任务限定某个区域，随机点可能落在范围外，需要以真实结果为准。
 - 短信二次验证不会自动处理；遇到时本次运行会失败并记录原因。
 - **没有用真实微信完成扫码确认**。qfhy 的 `getClientId` / `getQrCodeUrl` 接口已实际连通验证，但扫码确认、callback、SSO 和真实 `_sop_session_` 会话由 mock qfhy 覆盖；如果学校调整扫码页面或接口，需要以真实扫码结果为准。

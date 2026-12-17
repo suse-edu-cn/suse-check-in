@@ -280,7 +280,7 @@ func TestServiceWechatSessionCheckin(t *testing.T) {
 	rec := &stubRecognizer{}
 	svc, st, _, _ := newCheckinEnv(t, fake, rec, 0)
 	expires := time.Now().Add(48 * time.Hour)
-	jwt := checkinSopJWT("20240030", "扫码用户", "open-1", time.Date(2026, 10, 28, 7, 0, 0, 0, time.UTC))
+	jwt := checkinSopJWT("20240030", "扫码用户", "open-1", time.Now().Add(48*time.Hour))
 	view, err := st.AddWechatAccount(testOwner, store.WechatAccountInput{
 		StudentID: "20240030",
 		Name:      "扫码用户",
