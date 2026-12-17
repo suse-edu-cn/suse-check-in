@@ -277,6 +277,14 @@ func (e *oidcTestEnv) startLogin(t *testing.T, client *http.Client) *url.URL {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 先跳 OAA 登录页，redirect 参数里是前端授权页 /user/oauth
+	if strings.TrimRight(loc.Path, "/") == "/auth" {
+		page, err := url.Parse(loc.Query().Get("redirect"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
 	return loc
 }
 
@@ -325,11 +333,19 @@ func TestOIDCLoginFlowWithSessionCookie(t *testing.T) {
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("login status = %d", resp.StatusCode)
 	}
-	authURL, err := url.Parse(resp.Header.Get("Location"))
+	loginURL, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authURL.Scheme+"://"+authURL.Host+authURL.Path != env.idp.issuer+"/user/oauth" {
+	if loginURL.Scheme+"://"+loginURL.Host+loginURL.Path != env.idp.issuer+"/auth" {
+		t.Fatalf("login url = %s", loginURL)
+	}
+	redirect := loginURL.Query().Get("redirect")
+	authURL, err := url.Parse(redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authURL.Scheme != "" || authURL.Host != "" || authURL.Path != "/user/oauth" {
 		t.Fatalf("authorize url = %s", authURL)
 	}
 	q := authURL.Query()
@@ -583,7 +599,11 @@ func TestOIDCSecureCookieBehindProxy(t *testing.T) {
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("login status = %d", resp.StatusCode)
 	}
-	authURL, err := url.Parse(resp.Header.Get("Location"))
+	loginURL, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authURL, err := url.Parse(loginURL.Query().Get("redirect"))
 	if err != nil {
 		t.Fatal(err)
 	}

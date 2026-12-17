@@ -241,15 +241,15 @@ curl -s https://checkin.suseoaa.com/api/healthz
 curl -s -o /dev/null -w '%{http_code}\n' https://checkin.suseoaa.com/api/state
 # 期望：401
 
-# 3) 登录入口应 302 到 suseoaa.com 授权页，并带上正确的 redirect_uri 与 scope
+# 3) 登录入口应 302 到 suseoaa.com 登录页（redirect 指向授权页 /user/oauth），并带上正确的 redirect_uri 与 scope
 curl -sS -o /dev/null -D - https://checkin.suseoaa.com/api/auth/oidc/login | grep -i '^location:'
-# 期望：Location: https://suseoaa.com/user/oauth?client_id=suse_checkin&redirect_uri=https%3A%2F%2Fcheckin.suseoaa.com%2Fapi%2Fauth%2Foidc%2Fcallback&response_type=code&scope=openid+profile+email+level&state=...
+# 期望：Location: https://suseoaa.com/auth?redirect=%2Fuser%2Foauth%3Fclient_id%3Dsuse_checkin%26redirect_uri%3Dhttps%253A%252F%252Fcheckin.suseoaa.com%252Fapi%252Fauth%252Foidc%252Fcallback%26response_type%3Dcode%26scope%3Dopenid%2Bprofile%2Bemail%2Blevel%26state%3D...
 ```
 
 浏览器验收：
 
 1. 打开 `https://checkin.suseoaa.com`，登录页只有一个「使用 SUSE OAA 账号登录」按钮。
-2. 点击按钮 → 跳到 `suseoaa.com` 授权页（未登录时先登录）→ 点「同意授权」→ 自动回到打卡页并进入主面板，不需要手动刷新。
+2. 点击按钮 → 跳到 `suseoaa.com`（已登录会直接进授权页，否则先登录）→ 在授权页点「同意授权」→ 自动回到打卡页并进入主面板，不需要手动刷新。
 3. 打开开发者工具确认：`checkin_session` Cookie 为 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`、有效期 7 天；URL 里没有 token。
 4. 刷新页面仍保持登录；点右上角用户菜单「退出登录」后回到登录页，再刷新仍是登录页，旧的 `checkin_session` 再请求 `/api/state` 返回 401。
 5. 添加一个打卡账号（账号密码或微信扫码），设置定时并保存，点「立即运行定时账号」，在「最近运行」展开查看结果；页面上的 24 小时刻度轨应出现橙色定时点。

@@ -232,10 +232,15 @@ func TestDiscoverAndAuthCodeURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Scheme+"://"+u.Host+u.Path != f.issuer+"/user/oauth" {
-		t.Fatalf("authorization endpoint = %s", authURL)
+	if u.Scheme+"://"+u.Host+u.Path != f.issuer+"/auth" {
+		t.Fatalf("login endpoint = %s", authURL)
 	}
-	q := u.Query()
+	redirect := u.Query().Get("redirect")
+	page, err := url.Parse(redirect)
+	if err != nil || !strings.HasPrefix(redirect, "/user/oauth?") || page.Path != "/user/oauth" {
+		t.Fatalf("redirect = %q", redirect)
+	}
+	q := page.Query()
 	want := map[string]string{
 		"response_type": "code",
 		"client_id":     testClientID,

@@ -30,7 +30,7 @@
 
 页面只支持 OIDC 授权码登录；登录后以 OAA `user_id` 作为 `owner_id`，数据隔离与旧数据迁移规则完全一致。
 
-- 登录页只有一个按钮“使用 SUSE OAA 账号登录”，浏览器跳转到 OAA 授权页 `https://suseoaa.com/user/oauth`（`response_type=code`、`scope=openid profile email level`）。OAA 发现文档的 `authorization_endpoint` 是后端发码接口 `/v2/oauth/authorize`，打卡服务在构造跳转地址时会自动换成前端授权页 `/user/oauth`；在 OAA 未登录时会先转 `https://suseoaa.com/auth` 登录，登录后回到授权页，点「同意授权」后由授权页整页请求 `/v2/oauth/authorize` 发码并回到打卡服务。
+- 登录页只有一个按钮“使用 SUSE OAA 账号登录”。OAA 发现文档的 `authorization_endpoint` 是后端发码接口 `/v2/oauth/authorize`，打卡服务会先跳到 OAA 登录页 `https://suseoaa.com/auth?redirect=/user/oauth?...`：已登录会自动进入前端授权页 `/user/oauth`，未登录或浏览器里留着失效会话时显示登录表单；登录后回到授权页点「同意授权」，由授权页整页请求 `/v2/oauth/authorize` 发码并回到打卡服务（`response_type=code`、`scope=openid profile email level`）。
 - 回调地址是 `<打卡服务对外地址>/api/auth/oidc/callback`。服务端到 `/v2/oauth/token` 用 `client_secret_basic` 换取 token，用 `/.well-known/jwks.json` 校验 `id_token` 的 RS256 签名与 `iss/aud/exp/iat/sub`，再调用 `/v2/oauth/userinfo` 读取姓名、学号、邮箱、部门、角色与级别。
 - OAA 当前实现不返回 `refresh_token`、不签发 `nonce`、不支持 PKCE，所以流程校验依赖 `state` Cookie（HttpOnly、SameSite=Lax、5 分钟）、与后台登记值精确匹配的 `redirect_uri` 和服务端换码。
 - 登录成功后打卡服务创建自己的会话：随机令牌只放进 `checkin_session` Cookie（HttpOnly、SameSite=Lax，HTTPS 或 `X-Forwarded-Proto: https` 时加 `Secure`），有效期由 `CHECKIN_SESSION_TTL` 决定（默认 168 小时）；SQLite 只保存令牌 SHA-256 与用户资料快照。
@@ -398,7 +398,7 @@ web/
 - 真实二进制冒烟（2026-12-16）：本地 mock OIDC + 真实 `suse-checkin` 二进制，`/api/auth/oidc/login` → 授权 → 回调 → 会话 Cookie → `/api/auth/me`（含部门/角色/level）→ `/api/state` 认领旧数据 → 登出 204 后旧 Cookie 401；Playwright 跑通 OIDC 按钮登录、Cookie 会话刷新保持、登出后刷新回到登录页、`?auth_error=` 提示。
 - 仅 OIDC 登录验收（2026-12-17）：Playwright 31 项通过——登录页只有 OIDC 按钮、旧 `/api/auth/login` 与 `/api/auth/refresh` 已移除、OIDC 登录 / 刷新保持 / 登出后旧 Cookie 重放 401、`auth_error` 提示、移动端无溢出；`env -i` 下仅靠同目录 `checkin.env` 即可启动成功。
 - 线上 OAA 核对（2026-12-16）：`https://suseoaa.com/.well-known/openid-configuration`、`/v2/oauth/client/public?client_id=suse_checkin`（已登记 `openid profile email level`）与带 `redirect_uri=https://checkin.suseoaa.com/api/auth/oidc/callback` 的授权跳转均已确认。
-- 授权跳转修正（2026-12-17）：OAA 发现文档的 `authorization_endpoint` 是后端发码接口 `/v2/oauth/authorize`，未登录时直接访问会在登录后被前端 404 兜底、需要手动刷新；打卡服务在构造跳转地址时把 `/v2/oauth/authorize` 换成前端授权页 `/user/oauth`，登录后回到授权页点「同意授权」再整页发码回调，不再需要刷新。
+- 授权跳转修正（2026-12-17）：OAA 发现文档的 `authorization_endpoint` 是后端发码接口 `/v2/oauth/authorize`；打卡服务改为先跳 OAA 登录页 `/auth?redirect=/user/oauth?...` 再进前端授权页，点「同意授权」后整页发码回调，避免未登录 404 和浏览器残留失效 OAA 会话时卡在“获取当前登录账号信息失败”。
 - Mock qfhy 微信扫码链路：`getClientId` → 二维码 → SSE `1/2` 状态 → callback 设置 `_sop_session_` → SSO 换 `SESSION` → 用户信息 → 扫码账号保存/重扫/打卡；覆盖过期扫码会话、扫码取消和二维码过期。
 - 浏览器 UI：OIDC 登录、扫码添加账号（mock qfhy 自动完成）、扫码账号重新扫码、扫码账号实际执行签到、账号操作菜单、用户下拉菜单、响应式布局和表单下拉样式。
 - 浏览器 UI（界面重做，2026-12-16）：按 unslop 方向重写视觉——暖纸中性色 + 墨色主按钮，唯一强调色（焦糖橙 `#b45309`）只用于“下次执行”数字和 24 小时刻度轨上的定时点；打孔点（实心墨点=成功、空心红圈=失败）作为状态签名；去掉英文眉标、渐变/玻璃/发光、胶囊 badge 和字符图标，改为 16px 内联 SVG 线条图标。页面仍为三张卡片：运行状态（下次执行时间、日期 · 每天 HH:MM · 距今 x、上次结果、刻度轨、进度、运行按钮、三项统计、定时账号）、打卡账号、最近运行；登录页只有“使用 SUSE OAA 账号登录”按钮与错误提示。定时设置弹窗打开时回填服务端配置，编辑后出现“未保存更改”，取消与右上角关闭都会清除脏状态，保存后卡片与统计行同步；`/api/captcha/preview` 返回 404，页面已无验证码诊断卡片。Playwright 截图核对桌面 1440×900 与移动 390×844 的登录页、主面板、运行详情、账号/扫码/定时弹窗、用户菜单。

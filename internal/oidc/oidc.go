@@ -269,11 +269,6 @@ func (c *Client) AuthCodeURL(ctx context.Context, redirectURI, state string) (st
 	if err != nil {
 		return "", fmt.Errorf("解析 authorization_endpoint: %w", err)
 	}
-	// OAA 发现文档给的是后端发码接口；浏览器应先进前端授权页，点「同意授权」后再由授权页整页请求发码接口。
-	if strings.TrimRight(u.Path, "/") == "/v2/oauth/authorize" {
-		u.Path = "/user/oauth"
-		u.RawPath = ""
-	}
 	q := u.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", c.clientID)
@@ -283,6 +278,16 @@ func (c *Client) AuthCodeURL(ctx context.Context, redirectURI, state string) (st
 		q.Set("state", state)
 	}
 	u.RawQuery = q.Encode()
+	// OAA 发现文档给的是后端发码接口 /v2/oauth/authorize。
+	// 浏览器先进 OAA 登录页：已登录会自动跳到 redirect（前端授权页 /user/oauth），
+	// 未登录或浏览器里留着失效会话时显示登录表单，避免直接进授权页卡在“获取当前登录账号信息失败”。
+	if strings.TrimRight(u.Path, "/") == "/v2/oauth/authorize" {
+		login := *u
+		login.Path = "/auth"
+		login.RawPath = ""
+		login.RawQuery = url.Values{"redirect": {"/user/oauth?" + u.RawQuery}}.Encode()
+		return login.String(), nil
+	}
 	return u.String(), nil
 }
 
