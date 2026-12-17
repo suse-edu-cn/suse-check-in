@@ -35,18 +35,20 @@ func main() {
 }
 
 func run() error {
+	addr := flag.String("addr", "", "HTTP 监听地址（默认取 CHECKIN_ADDR）")
+	captchaCheck := flag.Bool("captcha-check", false, "抓取一张真实验证码并识别，然后退出")
+	showVersion := flag.Bool("version", false, "打印版本并退出")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Version)
+		return nil
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	addr := flag.String("addr", cfg.Addr, "HTTP 监听地址")
-	captchaCheck := flag.Bool("captcha-check", false, "抓取一张真实验证码并识别，然后退出")
-	showVersion := flag.Bool("version", false, "打印版本并退出")
-	flag.Parse()
-	cfg.Addr = *addr
-	if *showVersion {
-		fmt.Println(version.Version)
-		return nil
+	if *addr != "" {
+		cfg.Addr = *addr
 	}
 
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
