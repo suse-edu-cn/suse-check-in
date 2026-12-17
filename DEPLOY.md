@@ -12,7 +12,7 @@ Nginx（TLS，checkin.suseoaa.com）
   │ http://127.0.0.1:8099
   ▼
 suse-checkin（单个二进制，内嵌前端，数据在 /var/lib/suse-checkin）
-  ├─ 登录 / 校验 token → https://suseoaa.com（OIDC 与 /v2/auth/*）
+  ├─ OIDC 授权码登录 → https://suseoaa.com
   └─ 打卡            → uias.suse.edu.cn / qfhy.suse.edu.cn
 ```
 
@@ -109,10 +109,7 @@ CHECKIN_ADDR=127.0.0.1:8099
 CHECKIN_DATA_DIR=/var/lib/suse-checkin
 CHECKIN_TZ=Asia/Shanghai
 
-# OAA 后端（同时用于 OIDC 账号密码登录的转发）
-CHECKIN_OAA_BASE=https://suseoaa.com
-
-# OIDC 授权码登录
+# OIDC 授权码登录（唯一登录方式）
 CHECKIN_OIDC_CLIENT_ID=suse_checkin
 CHECKIN_OIDC_CLIENT_SECRET=<OAA 应用密钥，oaa_sec_ 开头>
 CHECKIN_OIDC_REDIRECT_URL=https://checkin.suseoaa.com/api/auth/oidc/callback
@@ -124,7 +121,8 @@ chmod 600 /etc/suse-checkin.env
 
 要点：
 
-- `CHECKIN_OIDC_CLIENT_ID` 和 `CHECKIN_OIDC_CLIENT_SECRET` 必须同时配置；只配一个服务会拒绝启动；两个都不配则 OIDC 登录关闭，登录页只显示账号密码表单。
+- 程序启动时会自动读取当前目录或二进制同目录下的 `checkin.env`（已存在的环境变量优先），所以直接 `./checkin` 就能加载这份配置，不需要手动 `source`；systemd 示例里的 `EnvironmentFile` 留着也可以。仓库里的 `checkin.env.example` 可以直接作为模板。
+- `CHECKIN_OIDC_CLIENT_ID` 和 `CHECKIN_OIDC_CLIENT_SECRET` 是必填项，缺任意一个服务会直接拒绝启动。
 - `CHECKIN_OIDC_REDIRECT_URL` 必须和 OAA 后台 `redirect_uris` 里的值逐字一致（协议、域名、路径、末尾不能多 `/`）。显式配置后不依赖反代请求头推导。
 - `CHECKIN_OIDC_ISSUER` 默认就是 `https://suseoaa.com`，一般不用写。
 - 不泄露密钥：这个文件不进 Git，也不要贴进聊天记录；如已泄露，在 OAA 后台调用 `POST /v2/app/secret/reset` 重置后同步更新这里。
@@ -171,18 +169,17 @@ journalctl -u suse-checkin -n 30 --no-pager
 ```text
 suse-checkin v0.4.0
 加载 GoCaptcha 模型...
-OAA 认证服务: https://suseoaa.com
-OIDC 授权码登录已启用: https://suseoaa.com（client_id=suse_checkin，会话 168h0m0s）
+OIDC 授权码登录: https://suseoaa.com（client_id=suse_checkin，会话 168h0m0s）
 服务已启动: http://127.0.0.1:8099（监听 127.0.0.1:8099）
 ```
 
-如看到 `OIDC 登录未启用（需要同时配置 CHECKIN_OIDC_CLIENT_ID 与 CHECKIN_OIDC_CLIENT_SECRET）`，说明环境变量文件没被读到或漏配。
+如果启动失败并提示需要配置 `CHECKIN_OIDC_CLIENT_ID` 与 `CHECKIN_OIDC_CLIENT_SECRET`，说明环境变量文件没被读到或漏配。
 
 本机自检：
 
 ```bash
 curl -s http://127.0.0.1:8099/api/healthz
-# {"oidcEnabled":true,"ok":true,"version":"v0.4.0"}
+# {"ok":true,"version":"v0.4.0"}
 ```
 
 ## 5. Nginx 与 HTTPS
@@ -238,26 +235,25 @@ nginx -t && systemctl reload nginx
 ```bash
 # 1) 健康检查（公网，HTTPS）
 curl -s https://checkin.suseoaa.com/api/healthz
-# 期望：{"oidcEnabled":true,"ok":true,"version":"v0.4.0"}
+# 期望：{"ok":true,"version":"v0.4.0"}
 
 # 2) 未登录访问受保护接口应为 401
 curl -s -o /dev/null -w '%{http_code}\n' https://checkin.suseoaa.com/api/state
 # 期望：401
 
-# 3) 登录入口应 302 到 suseoaa.com 授权端点，并带上正确的 redirect_uri 与 scope
+# 3) 登录入口应 302 到 suseoaa.com 授权页，并带上正确的 redirect_uri 与 scope
 curl -sS -o /dev/null -D - https://checkin.suseoaa.com/api/auth/oidc/login | grep -i '^location:'
-# 期望：Location: https://suseoaa.com/v2/oauth/authorize?client_id=suse_checkin&redirect_uri=https%3A%2F%2Fcheckin.suseoaa.com%2Fapi%2Fauth%2Foidc%2Fcallback&response_type=code&scope=openid+profile+email+level&state=...
+# 期望：Location: https://suseoaa.com/user/oauth?client_id=suse_checkin&redirect_uri=https%3A%2F%2Fcheckin.suseoaa.com%2Fapi%2Fauth%2Foidc%2Fcallback&response_type=code&scope=openid+profile+email+level&state=...
 ```
 
 浏览器验收：
 
-1. 打开 `https://checkin.suseoaa.com`，登录页应显示主按钮「使用 SUSE OAA 账号登录」，下方是账号密码表单。
-2. 点击按钮 → 跳到 `suseoaa.com` 登录（如未登录）→ 登录后自动回到打卡页并进入主面板。
+1. 打开 `https://checkin.suseoaa.com`，登录页只有一个「使用 SUSE OAA 账号登录」按钮。
+2. 点击按钮 → 跳到 `suseoaa.com` 授权页（未登录时先登录）→ 点「同意授权」→ 自动回到打卡页并进入主面板，不需要手动刷新。
 3. 打开开发者工具确认：`checkin_session` Cookie 为 `HttpOnly`、`Secure`、`SameSite=Lax`、`Path=/`、有效期 7 天；URL 里没有 token。
 4. 刷新页面仍保持登录；点右上角用户菜单「退出登录」后回到登录页，再刷新仍是登录页，旧的 `checkin_session` 再请求 `/api/state` 返回 401。
 5. 添加一个打卡账号（账号密码或微信扫码），设置定时并保存，点「立即运行定时账号」，在「最近运行」展开查看结果；页面上的 24 小时刻度轨应出现橙色定时点。
-6. 账号密码登录也试一次（可选）：在下方表单用 OAA 学号/用户名/邮箱和密码登录，退出浏览器本地 token 后登录页恢复最初的 OIDC + 表单布局。
-7. 查看日志无报错：`journalctl -u suse-checkin -n 50 --no-pager`。
+6. 查看日志无报错：`journalctl -u suse-checkin -n 50 --no-pager`。
 
 ## 7. 升级、回滚与备份
 
@@ -273,7 +269,7 @@ curl -s http://127.0.0.1:8099/api/healthz
 ```
 
 - 启动时自动迁移 SQLite：本次会把 `schemaVersion` 升到 2 并创建 `sessions` 表，原有账号、定时、运行记录不变。
-- 旧版 `data/state.json` 的迁移只执行一次：升级后第一个登录（OIDC 或账号密码均可）的 OAA 账号会接手旧数据，之后不再重复导入。
+- 旧版 `data/state.json` 的迁移只执行一次：升级后第一个 OIDC 登录的 OAA 账号会接手旧数据，之后不再重复导入。
 - **回滚**：把上一版二进制换回去并 `systemctl restart` 即可。旧版本不认识 `sessions` 表但不会报错；`checkin_session` Cookie 会失效，用户重新登录即可。
 
 **备份**（建议每天定时，保留至少 7 份）：
@@ -298,14 +294,12 @@ cp -a /var/lib/suse-checkin/key /backup/key-$(date +%F)
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 服务起不来，日志 `CHECKIN_OIDC_CLIENT_ID 与 CHECKIN_OIDC_CLIENT_SECRET 需要同时配置` | 只配了其中一项 | 两项都填，或都去掉（关闭 OIDC） |
-| 登录页没有「使用 SUSE OAA 账号登录」 | `/api/healthz` 的 `oidcEnabled=false` | 检查 `/etc/suse-checkin.env` 的 `CLIENT_ID`/`CLIENT_SECRET` 并重启 |
+| 服务起不来，日志 `需要配置 CHECKIN_OIDC_CLIENT_ID 与 CHECKIN_OIDC_CLIENT_SECRET` | 没找到 `checkin.env` 或其中漏配 | 确认 `checkin.env` 在二进制同目录或当前目录（或直接用环境变量传入）并重启 |
 | 授权页提示 `redirect_uri 不合法` | 回调地址与 OAA 后台登记值不逐字一致（多了 `/`、http/https、域名或端口不同） | 让 `CHECKIN_OIDC_REDIRECT_URL` 与 OAA 后台 `redirect_uris` 完全一致；没配该变量时确认 Nginx 传了 `Host` 和 `X-Forwarded-Proto $scheme` |
 | 回调后回到登录页，地址带 `/?auth_error=...` | 见下表 | 按 code 处理后重新点登录 |
 | 登录成功后立刻掉登录 / 刷新就掉 | Cookie 带了 `Secure` 但站点不是 HTTPS，或反代没传 `X-Forwarded-Proto` 导致行为不一致 | 确认浏览器地址是 `https://`；Nginx 加 `proxy_set_header X-Forwarded-Proto $scheme;` |
 | `502 Bad Gateway` | 服务没起、端口不一致或监听地址不对 | `systemctl status suse-checkin`；`ss -ltnp \| grep 8099`；核对 `CHECKIN_ADDR` 与 `proxy_pass` |
 | 启动报 GoCaptcha 初始化失败 | 系统是 Alpine/musl，或数据目录不可写 | 换 Debian/Ubuntu 等 glibc 2.27+ 系统；检查 `/var/lib/suse-checkin` 属主与权限 |
-| 页面提示「OAA 认证服务暂不可用」 | `CHECKIN_OAA_BASE` 不对，或服务器访问不到 OAA | 服务器上 `curl -s https://suseoaa.com/v2/healthz`；核对 `CHECKIN_OAA_BASE` |
 | 微信二维码获取失败 / 打卡失败 | 服务器连不上 `uias.suse.edu.cn` / `qfhy.suse.edu.cn` | 在校内网络或挂学校 VPN 的机器上部署；服务器上 `curl -sI https://uias.suse.edu.cn` 验证 |
 
 `auth_error` 对照：
@@ -328,9 +322,8 @@ cp -a /var/lib/suse-checkin/key /backup/key-$(date +%F)
 |---|---|---|
 | `CHECKIN_ADDR` | `127.0.0.1:8099` | 只监听本机，由 Nginx 反代 |
 | `CHECKIN_DATA_DIR` | `/var/lib/suse-checkin` | SQLite、`key`、验证码留样、GoCaptcha 缓存 |
-| `CHECKIN_OAA_BASE` | `https://suseoaa.com` | OAA 后端地址（账号密码登录转发与 token 校验） |
-| `CHECKIN_OIDC_CLIENT_ID` | `suse_checkin` | OAA 应用 ID |
-| `CHECKIN_OIDC_CLIENT_SECRET` | `<应用密钥>` | 只从环境变量读取 |
+| `CHECKIN_OIDC_CLIENT_ID` | `suse_checkin` | OAA 应用 ID（必填） |
+| `CHECKIN_OIDC_CLIENT_SECRET` | `<应用密钥>` | 只从环境变量读取（必填） |
 | `CHECKIN_OIDC_REDIRECT_URL` | `https://checkin.suseoaa.com/api/auth/oidc/callback` | 与 OAA 后台登记值逐字一致 |
 | `CHECKIN_OIDC_ISSUER` | `https://suseoaa.com`（默认） | 发现文档与 issuer 校验 |
 | `CHECKIN_SESSION_TTL` | `168h`（默认，1h–720h） | OIDC 会话有效期 |

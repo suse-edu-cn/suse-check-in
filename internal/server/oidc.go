@@ -88,10 +88,6 @@ func (s *Server) clearCookie(w http.ResponseWriter, r *http.Request, name, path 
 }
 
 func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
-	if s.oidc == nil {
-		writeError(w, http.StatusNotFound, "未启用 OIDC 登录")
-		return
-	}
 	state, err := randomToken(32)
 	if err != nil {
 		s.logger.Printf("[server] 生成 OIDC state 失败: %v", err)
@@ -124,10 +120,6 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
-	if s.oidc == nil {
-		writeError(w, http.StatusNotFound, "未启用 OIDC 登录")
-		return
-	}
 	q := r.URL.Query()
 	if providerErr := strings.TrimSpace(q.Get("error")); providerErr != "" {
 		code := "provider_error"

@@ -306,40 +306,6 @@
   font-size: 14px;
 }
 
-.login-divider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.login-divider::before,
-.login-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
-
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.login-form .btn.block {
-  min-height: 40px;
-  margin-top: 4px;
-  font-size: 14px;
-}
-
-.login-hint {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
 .boot-screen {
   position: fixed;
   inset: 0;

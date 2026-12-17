@@ -474,13 +474,6 @@ func toView(a Account) AccountView {
 	}
 }
 
-func copySchedule(in Schedule) Schedule {
-	out := in
-	out.AccountIDs = append([]int64(nil), in.AccountIDs...)
-	out.LastRunAt = copyTimePtr(in.LastRunAt)
-	return out
-}
-
 func copyTimePtr(t *time.Time) *time.Time {
 	if t == nil {
 		return nil

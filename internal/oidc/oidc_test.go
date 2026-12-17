@@ -232,7 +232,7 @@ func TestDiscoverAndAuthCodeURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.Scheme+"://"+u.Host+u.Path != f.issuer+"/v2/oauth/authorize" {
+	if u.Scheme+"://"+u.Host+u.Path != f.issuer+"/user/oauth" {
 		t.Fatalf("authorization endpoint = %s", authURL)
 	}
 	q := u.Query()

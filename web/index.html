@@ -37,22 +37,11 @@
         </div>
         <p class="login-sub">按设定时间自动完成 UIAS 与微信扫码签到</p>
       </header>
-      <a id="oidc-login-btn" class="btn primary block login-cta" href="/api/auth/oidc/login" hidden>
+      <a id="oidc-login-btn" class="btn primary block login-cta" href="/api/auth/oidc/login">
         <span>使用 SUSE OAA 账号登录</span>
         <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
       </a>
-      <div id="login-divider" class="login-divider" hidden><span>或使用账号密码</span></div>
-      <form id="login-form" class="login-form">
-        <label class="field">账号
-          <input id="login-account" type="text" autocomplete="username" placeholder="学号 / 用户名 / 邮箱" maxlength="128" required>
-        </label>
-        <label class="field">密码
-          <input id="login-password" type="password" autocomplete="current-password" maxlength="128" required>
-        </label>
-        <p id="login-error" class="error" role="alert" hidden></p>
-        <button id="login-submit" class="btn block" type="submit">登录</button>
-      </form>
-      <p class="login-hint">账号体系与 SUSE OAA 平台一致</p>
+      <p id="login-error" class="error" role="alert" hidden></p>
     </div>
   </section>
 

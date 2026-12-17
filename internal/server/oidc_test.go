@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"suse-checkin/internal/config"
+	"suse-checkin/internal/oaa"
 	"suse-checkin/internal/oidc"
 	"suse-checkin/internal/store"
 )
@@ -306,28 +307,12 @@ func (e *oidcTestEnv) loginWithOIDC(t *testing.T, client *http.Client) *http.Res
 	return e.callback(t, client, url.Values{"code": {code}, "state": {authURL.Query().Get("state")}})
 }
 
-func TestOIDCDisabledByDefault(t *testing.T) {
-	ts, _, _, _ := newTestHTTP(t)
-	resp, raw := jsonRequest(t, ts.Client(), http.MethodGet, ts.URL+"/api/auth/oidc/login", nil)
-	if resp.StatusCode != http.StatusNotFound || !strings.Contains(string(raw), "未启用 OIDC") {
-		t.Fatalf("login status = %d, body = %s", resp.StatusCode, raw)
-	}
-	resp, raw = jsonRequest(t, ts.Client(), http.MethodGet, ts.URL+"/api/auth/oidc/callback?code=x&state=y", nil)
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("callback status = %d, body = %s", resp.StatusCode, raw)
-	}
-	resp, raw = jsonRequest(t, ts.Client(), http.MethodGet, ts.URL+"/api/healthz", nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"oidcEnabled":false`) {
-		t.Fatalf("health status = %d, body = %s", resp.StatusCode, raw)
-	}
-}
-
 func TestOIDCLoginFlowWithSessionCookie(t *testing.T) {
 	env := newOIDCTestEnv(t, t.TempDir())
 	client := browserClient(t)
 
 	resp, raw := jsonRequest(t, client, http.MethodGet, env.ts.URL+"/api/healthz", nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"oidcEnabled":true`) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) || strings.Contains(string(raw), "oidcEnabled") {
 		t.Fatalf("health = %d %s", resp.StatusCode, raw)
 	}
 
@@ -344,7 +329,7 @@ func TestOIDCLoginFlowWithSessionCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authURL.Scheme+"://"+authURL.Host+authURL.Path != env.idp.issuer+"/v2/oauth/authorize" {
+	if authURL.Scheme+"://"+authURL.Host+authURL.Path != env.idp.issuer+"/user/oauth" {
 		t.Fatalf("authorize url = %s", authURL)
 	}
 	q := authURL.Query()
@@ -418,7 +403,11 @@ func TestOIDCLoginFlowWithSessionCookie(t *testing.T) {
 		t.Fatalf("accounts = %+v", snapshot.Accounts)
 	}
 	// 另一个 OAA 用户（owner 43）看不到这些数据
-	token2 := loginAs(t, env.ts, testOtherOAAAccount, testOtherOAAPassword).Token
+	token2 := createTestSession(t, env.st, testOtherOwner, oaa.User{
+		StudentID: testOtherOAAAccount,
+		Username:  "other",
+		Name:      "另一个用户",
+	})
 	resp, raw = authRequest(t, env.ts.Client(), token2, http.MethodGet, env.ts.URL+"/api/state", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("other state status = %d, body = %s", resp.StatusCode, raw)
@@ -470,10 +459,7 @@ func TestOIDCLogoutRevokesSession(t *testing.T) {
 		t.Fatalf("state before logout = %d, body = %s", resp.StatusCode, raw)
 	}
 
-	resp, raw = jsonRequest(t, client, http.MethodPost, env.ts.URL+"/api/auth/logout", map[string]string{
-		"refresh_token": "",
-		"device":        testOAADevice,
-	})
+	resp, raw = jsonRequest(t, client, http.MethodPost, env.ts.URL+"/api/auth/logout", nil)
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("logout status = %d, body = %s", resp.StatusCode, raw)
 	}

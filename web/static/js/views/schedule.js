@@ -86,11 +86,6 @@ function renderScheduleCard(schedule) {
   const chosen = new Set(schedule.accountIds || []);
   const rows = accounts.filter((account) => chosen.has(account.id));
 
-  const badge = $("schedule-state");
-  if (badge) {
-    badge.textContent = schedule.enabled ? "已启用" : "未启用";
-    badge.className = schedule.enabled ? "state-text on" : "state-text";
-  }
   $("schedule-list-count").textContent = `${rows.length} 个`;
 
   const signature = [

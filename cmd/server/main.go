@@ -19,7 +19,6 @@ import (
 	"suse-checkin/internal/captcha"
 	"suse-checkin/internal/checkin"
 	"suse-checkin/internal/config"
-	"suse-checkin/internal/oaa"
 	"suse-checkin/internal/oidc"
 	"suse-checkin/internal/scheduler"
 	"suse-checkin/internal/server"
@@ -99,25 +98,18 @@ func run() error {
 		return err
 	}
 	sched := scheduler.New(st, svc, loc, logger)
-	oaaClient, err := oaa.New(cfg.OAABase, cfg.HTTPTimeout)
-	if err != nil {
-		return fmt.Errorf("初始化 OAA 认证: %w", err)
-	}
 	wechatSvc := wechat.New(client, st, logger)
 	defer wechatSvc.Close()
-	var oidcClient *oidc.Client
-	if cfg.OIDC.Enabled() {
-		oidcClient, err = oidc.New(oidc.Config{
-			Issuer:       cfg.OIDC.Issuer,
-			ClientID:     cfg.OIDC.ClientID,
-			ClientSecret: cfg.OIDC.ClientSecret,
-			Timeout:      cfg.HTTPTimeout,
-		})
-		if err != nil {
-			return fmt.Errorf("初始化 OIDC 登录: %w", err)
-		}
+	oidcClient, err := oidc.New(oidc.Config{
+		Issuer:       cfg.OIDC.Issuer,
+		ClientID:     cfg.OIDC.ClientID,
+		ClientSecret: cfg.OIDC.ClientSecret,
+		Timeout:      cfg.HTTPTimeout,
+	})
+	if err != nil {
+		return fmt.Errorf("初始化 OIDC 登录: %w", err)
 	}
-	srv, err := server.New(cfg, st, svc, sched, oaaClient, wechatSvc, oidcClient, logger)
+	srv, err := server.New(cfg, st, svc, sched, wechatSvc, oidcClient, logger)
 	if err != nil {
 		return err
 	}
@@ -139,12 +131,7 @@ func run() error {
 		errCh <- httpSrv.ListenAndServe()
 	}()
 	sched.Start()
-	logger.Printf("OAA 认证服务: %s", cfg.OAABase)
-	if oidcClient != nil {
-		logger.Printf("OIDC 授权码登录已启用: %s（client_id=%s，会话 %s）", cfg.OIDC.Issuer, cfg.OIDC.ClientID, cfg.OIDC.SessionTTL)
-	} else {
-		logger.Printf("OIDC 登录未启用（需要同时配置 CHECKIN_OIDC_CLIENT_ID 与 CHECKIN_OIDC_CLIENT_SECRET）")
-	}
+	logger.Printf("OIDC 授权码登录: %s（client_id=%s，会话 %s）", cfg.OIDC.Issuer, cfg.OIDC.ClientID, cfg.OIDC.SessionTTL)
 	logger.Printf("服务已启动: http://%s（监听 %s）", displayAddr(cfg.Addr), cfg.Addr)
 	if isWildcardAddr(cfg.Addr) {
 		logger.Printf("提示: %s 对所有网卡开放；页面需 OAA 账号登录，请在反向代理层配置 HTTPS 与访问控制", cfg.Addr)

@@ -3,3 +3,6 @@ dist/
 /suse-checkin
 *.log
 .DS_Store
+
+# 本地/服务器环境变量文件（含密钥）
+checkin.env

@@ -49,11 +49,3 @@ export function initialOf(value) {
   const text = String(value || "?").trim();
   return text ? Array.from(text)[0].toUpperCase() : "?";
 }
-
-export function countdown(expiresAt) {
-  if (!expiresAt) return "";
-  const seconds = Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000));
-  const minutes = Math.floor(seconds / 60);
-  const rest = String(seconds % 60).padStart(2, "0");
-  return `${minutes}:${rest}`;
-}

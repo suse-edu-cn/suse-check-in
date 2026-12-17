@@ -32,7 +32,6 @@ var (
 	errUnsupportedMedia = errors.New("仅支持 application/json")
 	sampleDateRe        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	sampleFileRe        = regexp.MustCompile(`^[A-Za-z0-9._-]+\.(jpg|jpeg|png|gif)$`)
-	deviceRe            = regexp.MustCompile(`^[A-Za-z0-9._-]{1,20}$`)
 )
 
 type WechatLoginService interface {
@@ -47,7 +46,6 @@ type Server struct {
 	st      *store.Store
 	svc     *checkin.Service
 	sched   *scheduler.Scheduler
-	auth    *oaa.Client
 	wechat  WechatLoginService
 	oidc    *oidc.Client
 	logger  *log.Logger
@@ -57,9 +55,9 @@ type Server struct {
 	index   []byte
 }
 
-func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *scheduler.Scheduler, auth *oaa.Client, wechatSvc WechatLoginService, oidcClient *oidc.Client, logger *log.Logger) (*Server, error) {
-	if auth == nil {
-		return nil, errors.New("OAA 认证客户端不能为空")
+func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *scheduler.Scheduler, wechatSvc WechatLoginService, oidcClient *oidc.Client, logger *log.Logger) (*Server, error) {
+	if oidcClient == nil {
+		return nil, errors.New("OIDC 客户端不能为空")
 	}
 	if wechatSvc == nil {
 		return nil, errors.New("微信扫码登录服务不能为空")
@@ -93,7 +91,6 @@ func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *schedu
 		st:     st,
 		svc:    svc,
 		sched:  sched,
-		auth:   auth,
 		wechat: wechatSvc,
 		oidc:   oidcClient,
 		logger: logger,
@@ -103,8 +100,6 @@ func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *schedu
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/healthz", s.handleHealth)
-	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
-	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", s.requireAuth(s.handleMe))
 	mux.HandleFunc("GET /api/auth/oidc/login", s.handleOIDCLogin)
@@ -161,121 +156,16 @@ type stateResponse struct {
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":          true,
-		"version":     version.Version,
-		"oidcEnabled": s.oidc != nil,
+		"ok":      true,
+		"version": version.Version,
 	})
-}
-
-type loginRequest struct {
-	Account  string `json:"account"`
-	Password string `json:"password"`
-	Device   string `json:"device"`
-}
-
-type refreshRequest struct {
-	RefreshToken string `json:"refresh_token"`
-}
-
-type logoutRequest struct {
-	RefreshToken string `json:"refresh_token"`
-	Device       string `json:"device"`
-}
-
-type authResponse struct {
-	Token        string   `json:"token"`
-	RefreshToken string   `json:"refresh_token"`
-	User         oaa.User `json:"user"`
 }
 
 type meResponse struct {
 	User oaa.User `json:"user"`
 }
 
-func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req loginRequest
-	if err := s.decodeJSON(w, r, &req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	req.Account = strings.TrimSpace(req.Account)
-	req.Device = strings.TrimSpace(req.Device)
-	if req.Account == "" || req.Password == "" {
-		writeError(w, http.StatusBadRequest, "账号和密码不能为空")
-		return
-	}
-	if !deviceRe.MatchString(req.Device) {
-		writeError(w, http.StatusBadRequest, "设备标识格式不正确")
-		return
-	}
-
-	ctx, cancel := s.oaaContext(r)
-	defer cancel()
-	tokens, err := s.auth.Login(ctx, req.Account, req.Password, req.Device)
-	if err != nil {
-		s.writeLoginError(w, err)
-		return
-	}
-	user, err := s.auth.Validate(ctx, tokens.Token)
-	if err != nil {
-		s.logger.Printf("[server] OAA 登录后获取用户信息失败: %v", err)
-		writeError(w, http.StatusBadGateway, "登录成功但读取账号信息失败，请重试")
-		return
-	}
-	writeJSON(w, http.StatusOK, authResponse{
-		Token:        tokens.Token,
-		RefreshToken: tokens.RefreshToken,
-		User:         user,
-	})
-}
-
-func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
-	var req refreshRequest
-	if err := s.decodeJSON(w, r, &req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	req.RefreshToken = strings.TrimSpace(req.RefreshToken)
-	if req.RefreshToken == "" {
-		writeError(w, http.StatusUnauthorized, "登录已失效，请重新登录")
-		return
-	}
-
-	ctx, cancel := s.oaaContext(r)
-	defer cancel()
-	tokens, err := s.auth.Refresh(ctx, req.RefreshToken)
-	if err != nil {
-		s.writeRefreshError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, tokens)
-}
-
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	var req logoutRequest
-	if err := s.decodeJSON(w, r, &req); err != nil {
-		writeDecodeError(w, err)
-		return
-	}
-	req.RefreshToken = strings.TrimSpace(req.RefreshToken)
-	req.Device = strings.TrimSpace(req.Device)
-	if !deviceRe.MatchString(req.Device) {
-		writeError(w, http.StatusBadRequest, "设备标识格式不正确")
-		return
-	}
-	if req.RefreshToken != "" {
-		ctx, cancel := s.oaaContext(r)
-		tokens, err := s.auth.Refresh(ctx, req.RefreshToken)
-		if err == nil {
-			s.auth.Invalidate(tokens.Token)
-			if err := s.auth.Logout(ctx, tokens.Token, req.Device); err != nil {
-				s.logger.Printf("[server] OAA 登出失败: %v", err)
-			}
-		} else {
-			s.logger.Printf("[server] OAA 登出前刷新令牌失败: %v", err)
-		}
-		cancel()
-	}
 	s.revokeSession(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -395,23 +285,6 @@ func oaaUserFrom(ctx context.Context) (oaa.User, bool) {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if token, ok := bearerToken(r); ok {
-			ctx, cancel := s.oaaContext(r)
-			user, err := s.auth.Validate(ctx, token)
-			cancel()
-			if err != nil {
-				if errors.Is(err, oaa.ErrUnauthorized) {
-					writeError(w, http.StatusUnauthorized, "登录已过期，请重新登录")
-					return
-				}
-				s.logger.Printf("[server] OAA 校验登录状态失败: %v", err)
-				writeError(w, http.StatusBadGateway, "OAA 认证服务暂不可用")
-				return
-			}
-			s.claimLegacy(user)
-			next(w, r.WithContext(context.WithValue(r.Context(), oaaUserKey{}, user)))
-			return
-		}
 		user, ok, err := s.sessionUser(r)
 		if err != nil {
 			s.logger.Printf("[server] 读取会话失败: %v", err)
@@ -427,44 +300,12 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func bearerToken(r *http.Request) (string, bool) {
-	parts := strings.SplitN(strings.TrimSpace(r.Header.Get("Authorization")), " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return "", false
-	}
-	token := strings.TrimSpace(parts[1])
-	return token, token != ""
-}
-
 func (s *Server) oaaContext(r *http.Request) (context.Context, context.CancelFunc) {
 	timeout := s.cfg.HTTPTimeout
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
 	return context.WithTimeout(r.Context(), timeout)
-}
-
-func (s *Server) writeLoginError(w http.ResponseWriter, err error) {
-	var apiErr *oaa.Error
-	if errors.As(err, &apiErr) {
-		switch apiErr.Status {
-		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusTooManyRequests:
-			writeError(w, apiErr.Status, apiErr.Message)
-			return
-		}
-	}
-	s.logger.Printf("[server] OAA 登录失败: %v", err)
-	writeError(w, http.StatusBadGateway, "OAA 登录服务暂不可用")
-}
-
-func (s *Server) writeRefreshError(w http.ResponseWriter, err error) {
-	var apiErr *oaa.Error
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusUnauthorized) {
-		writeError(w, http.StatusUnauthorized, "登录已失效，请重新登录")
-		return
-	}
-	s.logger.Printf("[server] OAA 刷新令牌失败: %v", err)
-	writeError(w, http.StatusBadGateway, "OAA 认证服务暂不可用")
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {

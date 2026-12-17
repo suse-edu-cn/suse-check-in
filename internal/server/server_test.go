@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -27,191 +25,16 @@ import (
 )
 
 const (
-	testOwner       uint64 = 42
-	testOAAAccount         = "20240000"
-	testOAAPassword        = "oaa-secret"
-	testOAADevice          = "checkin-test"
+	testOwner      uint64 = 42
+	testOAAAccount        = "20240000"
 
-	testOtherOwner       uint64 = 43
-	testOtherOAAAccount         = "20240001"
-	testOtherOAAPassword        = "oaa-secret-2"
+	testOtherOwner      uint64 = 43
+	testOtherOAAAccount        = "20240001"
 )
 
 type testRecognizer struct{}
 
 func (testRecognizer) Recognize([]byte) (string, error) { return "1234", nil }
-
-type oaaFixture struct {
-	password  string
-	userID    uint64
-	studentID string
-	name      string
-	email     string
-}
-
-type fakeOAA struct {
-	url string
-
-	mu               sync.Mutex
-	seq              int
-	revokedAccess    map[string]bool
-	revokedRefresh   map[string]bool
-	refreshByAccess  map[string]string
-	accountByAccess  map[string]string
-	accountByRefresh map[string]string
-	fixtures         map[string]oaaFixture
-}
-
-func newFakeOAA(t *testing.T) *fakeOAA {
-	t.Helper()
-	f := &fakeOAA{
-		revokedAccess:    make(map[string]bool),
-		revokedRefresh:   make(map[string]bool),
-		refreshByAccess:  make(map[string]string),
-		accountByAccess:  make(map[string]string),
-		accountByRefresh: make(map[string]string),
-		fixtures: map[string]oaaFixture{
-			testOAAAccount: {
-				password: testOAAPassword, userID: testOwner,
-				studentID: testOAAAccount, name: "测试用户", email: "tester@example.com",
-			},
-			testOtherOAAAccount: {
-				password: testOtherOAAPassword, userID: testOtherOwner,
-				studentID: testOtherOAAAccount, name: "另一个用户", email: "other@example.com",
-			},
-		},
-	}
-	ts := httptest.NewServer(http.HandlerFunc(f.handle))
-	t.Cleanup(ts.Close)
-	f.url = ts.URL
-	return f
-}
-
-func writeOAAResponse(w http.ResponseWriter, status int, message string, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"code":    status,
-		"message": message,
-		"data":    data,
-	})
-}
-
-func (f *fakeOAA) issueLocked(account string) (string, string) {
-	f.seq++
-	access := fmt.Sprintf("access-%d", f.seq)
-	refresh := fmt.Sprintf("refresh-%d", f.seq)
-	f.refreshByAccess[access] = refresh
-	f.accountByAccess[access] = account
-	f.accountByRefresh[refresh] = account
-	return access, refresh
-}
-
-func (f *fakeOAA) handle(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case "/v2/auth/login":
-		var req struct {
-			Account  string `json:"account"`
-			Password string `json:"password"`
-			Device   string `json:"device"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeOAAResponse(w, http.StatusBadRequest, "获取json失败", nil)
-			return
-		}
-		fixture, ok := f.fixtures[req.Account]
-		if !ok || req.Password != fixture.password {
-			writeOAAResponse(w, http.StatusBadRequest, "密码错误", nil)
-			return
-		}
-		if req.Device == "" {
-			writeOAAResponse(w, http.StatusBadRequest, "获取json失败", nil)
-			return
-		}
-		f.mu.Lock()
-		access, refresh := f.issueLocked(req.Account)
-		f.mu.Unlock()
-		writeOAAResponse(w, http.StatusOK, "success", map[string]string{
-			"token":         access,
-			"refresh_token": refresh,
-		})
-	case "/v2/user/me":
-		access := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if access == "access-unavailable" {
-			writeOAAResponse(w, http.StatusServiceUnavailable, "服务暂不可用", nil)
-			return
-		}
-		f.mu.Lock()
-		revoked := f.revokedAccess[access]
-		_, issued := f.refreshByAccess[access]
-		account := f.accountByAccess[access]
-		fixture, known := f.fixtures[account]
-		f.mu.Unlock()
-		if access == "" || revoked || !issued || !known {
-			writeOAAResponse(w, http.StatusUnauthorized, "Token 无效", nil)
-			return
-		}
-		writeOAAResponse(w, http.StatusOK, "success", map[string]any{
-			"user_id":    fixture.userID,
-			"student_id": fixture.studentID,
-			"username":   "tester",
-			"name":       fixture.name,
-			"email":      fixture.email,
-			"department": "技术部",
-			"role":       "会员",
-			"role_level": 10,
-			"avatar": map[string]string{
-				"uri": "avatar/default.png",
-				"url": "http://example.com/avatar.png",
-			},
-		})
-	case "/v2/auth/refresh":
-		var req struct {
-			RefreshToken string `json:"refresh_token"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeOAAResponse(w, http.StatusBadRequest, "获取json失败", nil)
-			return
-		}
-		f.mu.Lock()
-		account, bound := f.accountByRefresh[req.RefreshToken]
-		valid := bound && strings.HasPrefix(req.RefreshToken, "refresh-") && !f.revokedRefresh[req.RefreshToken]
-		access := ""
-		if valid {
-			f.seq++
-			access = fmt.Sprintf("access-%d", f.seq)
-			f.refreshByAccess[access] = req.RefreshToken
-			f.accountByAccess[access] = account
-		}
-		f.mu.Unlock()
-		if !valid {
-			writeOAAResponse(w, http.StatusBadRequest, "refresh_token不存在或者过期", nil)
-			return
-		}
-		writeOAAResponse(w, http.StatusOK, "success", map[string]string{
-			"token":         access,
-			"refresh_token": req.RefreshToken,
-		})
-	case "/v2/auth/logout":
-		access := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		var req struct {
-			Device string `json:"device"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeOAAResponse(w, http.StatusBadRequest, "获取json失败", nil)
-			return
-		}
-		f.mu.Lock()
-		f.revokedAccess[access] = true
-		if refresh, ok := f.refreshByAccess[access]; ok {
-			f.revokedRefresh[refresh] = true
-		}
-		f.mu.Unlock()
-		writeOAAResponse(w, http.StatusOK, "success", nil)
-	default:
-		http.NotFound(w, r)
-	}
-}
 
 func newTestServer(t *testing.T) (*Server, *store.Store, string) {
 	t.Helper()
@@ -278,12 +101,27 @@ func defaultFakeWechat() *fakeWechatService {
 
 func buildTestServer(t *testing.T, dir string) (*Server, *store.Store, string) {
 	t.Helper()
-	return buildTestServerWithOIDC(t, dir, nil, config.OIDCConfig{})
+	idp := newFakeOIDC(t)
+	cfg := config.OIDCConfig{
+		Issuer:       idp.issuer,
+		ClientID:     oidcTestClientID,
+		ClientSecret: oidcTestClientSecret,
+		SessionTTL:   time.Hour,
+	}
+	client, err := oidc.New(oidc.Config{
+		Issuer:       cfg.Issuer,
+		ClientID:     cfg.ClientID,
+		ClientSecret: cfg.ClientSecret,
+		Timeout:      2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buildTestServerWithOIDC(t, dir, client, cfg)
 }
 
 func buildTestServerWithOIDC(t *testing.T, dir string, oidcClient *oidc.Client, oidcCfg config.OIDCConfig) (*Server, *store.Store, string) {
 	t.Helper()
-	fake := newFakeOAA(t)
 	st, err := store.New(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +136,6 @@ func buildTestServerWithOIDC(t *testing.T, dir string, oidcClient *oidc.Client, 
 		Timezone:    "Asia/Shanghai",
 		UIASBase:    "http://127.0.0.1:1",
 		QFHYBase:    "http://127.0.0.1:1",
-		OAABase:     fake.url,
 		HTTPTimeout: 2 * time.Second,
 		OIDC:        oidcCfg,
 	}
@@ -315,15 +152,38 @@ func buildTestServerWithOIDC(t *testing.T, dir string, oidcClient *oidc.Client, 
 		t.Fatal(err)
 	}
 	sched := scheduler.New(st, svc, loc, nil)
-	oaaClient, err := oaa.New(cfg.OAABase, cfg.HTTPTimeout)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := New(cfg, st, svc, sched, oaaClient, defaultFakeWechat(), oidcClient, nil)
+	srv, err := New(cfg, st, svc, sched, defaultFakeWechat(), oidcClient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return srv, st, dir
+}
+
+func testOAAUser() oaa.User {
+	return oaa.User{
+		UserID:     testOwner,
+		StudentID:  testOAAAccount,
+		Username:   "tester",
+		Name:       "测试用户",
+		Email:      "tester@example.com",
+		Department: "技术部",
+		Role:       "会员",
+		RoleLevel:  10,
+	}
+}
+
+// createTestSession 直接写入会话表，返回 checkin_session Cookie 的值。
+func createTestSession(t *testing.T, st *store.Store, ownerID uint64, user oaa.User) string {
+	t.Helper()
+	token, err := randomToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.UserID = ownerID
+	if err := st.CreateSession(hashSessionToken(token), ownerID, user, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	return token
 }
 
 func newTestHTTP(t *testing.T) (*httptest.Server, *Server, *store.Store, string) {
@@ -337,7 +197,7 @@ func newTestHTTP(t *testing.T) (*httptest.Server, *Server, *store.Store, string)
 func newAuthedTestHTTP(t *testing.T) (*httptest.Server, string, *Server, *store.Store, string) {
 	t.Helper()
 	ts, srv, st, dir := newTestHTTP(t)
-	token, _, _ := loginTest(t, ts)
+	token := createTestSession(t, st, testOwner, testOAAUser())
 	return ts, token, srv, st, dir
 }
 
@@ -368,7 +228,7 @@ func requestJSON(t *testing.T, client *http.Client, method, url string, body any
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -390,38 +250,6 @@ func jsonRequest(t *testing.T, client *http.Client, method, url string, body any
 func authRequest(t *testing.T, client *http.Client, token, method, url string, body any) (*http.Response, []byte) {
 	t.Helper()
 	return requestJSON(t, client, method, url, body, token)
-}
-
-type loginResult struct {
-	Token        string   `json:"token"`
-	RefreshToken string   `json:"refresh_token"`
-	User         oaa.User `json:"user"`
-}
-
-func loginAs(t *testing.T, ts *httptest.Server, account, password string) loginResult {
-	t.Helper()
-	resp, raw := jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/login", map[string]string{
-		"account":  account,
-		"password": password,
-		"device":   testOAADevice,
-	})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("login %s status = %d, body = %s", account, resp.StatusCode, raw)
-	}
-	var out loginResult
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Token == "" || out.RefreshToken == "" {
-		t.Fatalf("login tokens missing: %s", raw)
-	}
-	return out
-}
-
-func loginTest(t *testing.T, ts *httptest.Server) (string, string, oaa.User) {
-	t.Helper()
-	out := loginAs(t, ts, testOAAAccount, testOAAPassword)
-	return out.Token, out.RefreshToken, out.User
 }
 
 func createAccount(t *testing.T, ts *httptest.Server, token, studentID string) store.AccountView {
@@ -530,93 +358,6 @@ func TestWechatLoginAPI(t *testing.T) {
 	}
 }
 
-func TestAuthLoginRefreshLogout(t *testing.T) {
-	ts, _, _, _ := newTestHTTP(t)
-
-	resp, raw := jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/login", map[string]string{
-		"account":  testOAAAccount,
-		"password": "wrong",
-		"device":   testOAADevice,
-	})
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "密码错误") {
-		t.Fatalf("wrong password status = %d, body = %s", resp.StatusCode, raw)
-	}
-
-	resp, raw = jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/login", map[string]string{
-		"account":  testOAAAccount,
-		"password": testOAAPassword,
-		"device":   "bad device!",
-	})
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("bad device status = %d, body = %s", resp.StatusCode, raw)
-	}
-
-	token, refreshToken, user := loginTest(t, ts)
-	if user.UserID != 42 || user.Name != "测试用户" || user.StudentID != testOAAAccount {
-		t.Fatalf("login user = %+v", user)
-	}
-
-	resp, raw = authRequest(t, ts.Client(), token, http.MethodGet, ts.URL+"/api/auth/me", nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "测试用户") {
-		t.Fatalf("me status = %d, body = %s", resp.StatusCode, raw)
-	}
-
-	resp, raw = jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/refresh", map[string]string{
-		"refresh_token": refreshToken,
-	})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("refresh status = %d, body = %s", resp.StatusCode, raw)
-	}
-	var refreshed struct {
-		Token        string `json:"token"`
-		RefreshToken string `json:"refresh_token"`
-	}
-	if err := json.Unmarshal(raw, &refreshed); err != nil {
-		t.Fatal(err)
-	}
-	if refreshed.Token == "" || refreshed.Token == token || refreshed.RefreshToken != refreshToken {
-		t.Fatalf("refreshed = %+v", refreshed)
-	}
-
-	resp, _ = authRequest(t, ts.Client(), refreshed.Token, http.MethodGet, ts.URL+"/api/state", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("state with refreshed token status = %d", resp.StatusCode)
-	}
-
-	resp, _ = jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/refresh", map[string]string{
-		"refresh_token": "missing",
-	})
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("bad refresh status = %d", resp.StatusCode)
-	}
-
-	resp, _ = jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/logout", map[string]string{
-		"refresh_token": refreshToken,
-		"device":        testOAADevice,
-	})
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("logout status = %d", resp.StatusCode)
-	}
-
-	resp, _ = jsonRequest(t, ts.Client(), http.MethodPost, ts.URL+"/api/auth/refresh", map[string]string{
-		"refresh_token": refreshToken,
-	})
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("refresh after logout status = %d", resp.StatusCode)
-	}
-}
-
-func TestAuthUpstreamFailure(t *testing.T) {
-	ts, _, _, _ := newTestHTTP(t)
-	resp, raw := authRequest(t, ts.Client(), "access-unavailable", http.MethodGet, ts.URL+"/api/state", nil)
-	if resp.StatusCode != http.StatusBadGateway {
-		t.Fatalf("status = %d, body = %s", resp.StatusCode, raw)
-	}
-	if !strings.Contains(string(raw), "OAA 认证服务暂不可用") {
-		t.Fatalf("body = %s", raw)
-	}
-}
-
 func TestStateDoesNotLeakSecrets(t *testing.T) {
 	ts, token, _, st, _ := newAuthedTestHTTP(t)
 	view := createAccount(t, ts, token, "20240001")
@@ -628,7 +369,7 @@ func TestStateDoesNotLeakSecrets(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	text := string(raw)
-	for _, secret := range []string{"super-secret", "CASTGC=secret-cookie", `"passwordEnc"`, `"rememberCookiesEnc"`, testOAAPassword} {
+	for _, secret := range []string{"super-secret", "CASTGC=secret-cookie", `"passwordEnc"`, `"rememberCookiesEnc"`} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("state leaked %q: %s", secret, text)
 		}
@@ -810,7 +551,7 @@ func TestContentTypeGuardAndCustomHost(t *testing.T) {
 	raw, _ := json.Marshal(accountBody("20240030"))
 	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/accounts", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "text/plain")
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
 	resp, err = ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -899,7 +640,7 @@ func TestCaptchaPreviewRouteRemoved(t *testing.T) {
 }
 
 func TestCrossUserIsolation(t *testing.T) {
-	ts, token1, _, _, _ := newAuthedTestHTTP(t)
+	ts, token1, _, st, _ := newAuthedTestHTTP(t)
 	acc := createAccount(t, ts, token1, "20240101")
 
 	resp, raw := authRequest(t, ts.Client(), token1, http.MethodPut, ts.URL+"/api/schedule", map[string]any{
@@ -913,7 +654,11 @@ func TestCrossUserIsolation(t *testing.T) {
 		t.Fatalf("save schedule status = %d, body = %s", resp.StatusCode, raw)
 	}
 
-	token2 := loginAs(t, ts, testOtherOAAAccount, testOtherOAAPassword).Token
+	token2 := createTestSession(t, st, testOtherOwner, oaa.User{
+		StudentID: testOtherOAAAccount,
+		Username:  "other",
+		Name:      "另一个用户",
+	})
 	resp, raw = authRequest(t, ts.Client(), token2, http.MethodGet, ts.URL+"/api/state", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("state status = %d, body = %s", resp.StatusCode, raw)
@@ -984,11 +729,11 @@ func TestLegacyStateClaimedByFirstLogin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(legacyStateJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, _, _ := buildTestServer(t, dir)
+	srv, st, _ := buildTestServer(t, dir)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	token := loginAs(t, ts, testOAAAccount, testOAAPassword).Token
+	token := createTestSession(t, st, testOwner, testOAAUser())
 	resp, raw := authRequest(t, ts.Client(), token, http.MethodGet, ts.URL+"/api/state", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("state status = %d, body = %s", resp.StatusCode, raw)
@@ -1007,7 +752,11 @@ func TestLegacyStateClaimedByFirstLogin(t *testing.T) {
 		t.Fatalf("migrated runs = %+v", state.Runs)
 	}
 
-	other := loginAs(t, ts, testOtherOAAAccount, testOtherOAAPassword).Token
+	other := createTestSession(t, st, testOtherOwner, oaa.User{
+		StudentID: testOtherOAAAccount,
+		Username:  "other",
+		Name:      "另一个用户",
+	})
 	resp, raw = authRequest(t, ts.Client(), other, http.MethodGet, ts.URL+"/api/state", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("other state status = %d", resp.StatusCode)

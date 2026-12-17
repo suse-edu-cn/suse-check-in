@@ -269,6 +269,11 @@ func (c *Client) AuthCodeURL(ctx context.Context, redirectURI, state string) (st
 	if err != nil {
 		return "", fmt.Errorf("解析 authorization_endpoint: %w", err)
 	}
+	// OAA 发现文档给的是后端发码接口；浏览器应先进前端授权页，点「同意授权」后再由授权页整页请求发码接口。
+	if strings.TrimRight(u.Path, "/") == "/v2/oauth/authorize" {
+		u.Path = "/user/oauth"
+		u.RawPath = ""
+	}
 	q := u.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", c.clientID)
