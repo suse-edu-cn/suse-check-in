@@ -5,18 +5,19 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	DefaultAddr     = ":8099"
-	DefaultDataDir  = "data"
-	DefaultTimezone = "Asia/Shanghai"
-	DefaultUIASBase = "https://uias.suse.edu.cn"
-	DefaultQFHYBase = "https://qfhy.suse.edu.cn"
-	DefaultOAABase  = "http://127.0.0.1:8080"
+	DefaultAddr       = ":8099"
+	DefaultDataDir    = "data"
+	DefaultTimezone   = "Asia/Shanghai"
+	DefaultUIASBase   = "https://uias.suse.edu.cn"
+	DefaultQFHYBase   = "https://qfhy.suse.edu.cn"
+	DefaultOAABase    = "http://127.0.0.1:8080"
+	DefaultOIDCIssuer = "https://suseoaa.com"
+	DefaultSessionTTL = 168 * time.Hour
 )
 
 type Config struct {
@@ -27,17 +28,20 @@ type Config struct {
 	QFHYBase    string
 	OAABase     string
 	HTTPTimeout time.Duration
-	SMTP        SMTPConfig
+	OIDC        OIDCConfig
 }
 
-type SMTPConfig struct {
-	Host        string
-	Port        int
-	Username    string
-	Password    string
-	From        string
-	ImplicitTLS bool
-	Timeout     time.Duration
+// OIDCConfig 是 OIDC 授权码登录的配置；ClientID 与 ClientSecret 都配置后才启用。
+type OIDCConfig struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	RedirectURL  string
+	SessionTTL   time.Duration
+}
+
+func (o OIDCConfig) Enabled() bool {
+	return o.ClientID != "" && o.ClientSecret != ""
 }
 
 func Load() (Config, error) {
@@ -50,31 +54,6 @@ func Load() (Config, error) {
 		OAABase:     strings.TrimRight(getenv("CHECKIN_OAA_BASE", DefaultOAABase), "/"),
 		HTTPTimeout: 25 * time.Second,
 	}
-	smtpPort := 465
-	if raw := strings.TrimSpace(os.Getenv("CHECKIN_SMTP_PORT")); raw != "" {
-		port, err := strconv.Atoi(raw)
-		if err != nil || port < 1 || port > 65535 {
-			return Config{}, fmt.Errorf("CHECKIN_SMTP_PORT 需在 1 到 65535 之间")
-		}
-		smtpPort = port
-	}
-	implicitTLS := true
-	if raw := strings.TrimSpace(os.Getenv("CHECKIN_SMTP_TLS")); raw != "" {
-		value, err := strconv.ParseBool(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("CHECKIN_SMTP_TLS 必须是 true 或 false")
-		}
-		implicitTLS = value
-	}
-	cfg.SMTP = SMTPConfig{
-		Host:        getenv("CHECKIN_SMTP_HOST", "smtp.qq.com"),
-		Port:        smtpPort,
-		Username:    strings.TrimSpace(os.Getenv("CHECKIN_SMTP_USER")),
-		Password:    os.Getenv("CHECKIN_SMTP_PASS"),
-		From:        strings.TrimSpace(os.Getenv("CHECKIN_SMTP_FROM")),
-		ImplicitTLS: implicitTLS,
-		Timeout:     20 * time.Second,
-	}
 	if raw := strings.TrimSpace(os.Getenv("CHECKIN_TIMEOUT")); raw != "" {
 		d, err := time.ParseDuration(raw)
 		if err != nil {
@@ -85,6 +64,27 @@ func Load() (Config, error) {
 		}
 		cfg.HTTPTimeout = d
 	}
+	sessionTTL := DefaultSessionTTL
+	if raw := strings.TrimSpace(os.Getenv("CHECKIN_SESSION_TTL")); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("CHECKIN_SESSION_TTL 不是合法时长: %w", err)
+		}
+		if d < time.Hour || d > 30*24*time.Hour {
+			return Config{}, fmt.Errorf("CHECKIN_SESSION_TTL 需在 1h 到 720h 之间")
+		}
+		sessionTTL = d
+	}
+	cfg.OIDC = OIDCConfig{
+		Issuer:       strings.TrimRight(getenv("CHECKIN_OIDC_ISSUER", DefaultOIDCIssuer), "/"),
+		ClientID:     strings.TrimSpace(os.Getenv("CHECKIN_OIDC_CLIENT_ID")),
+		ClientSecret: os.Getenv("CHECKIN_OIDC_CLIENT_SECRET"),
+		RedirectURL:  strings.TrimSpace(os.Getenv("CHECKIN_OIDC_REDIRECT_URL")),
+		SessionTTL:   sessionTTL,
+	}
+	if (cfg.OIDC.ClientID == "") != (cfg.OIDC.ClientSecret == "") {
+		return Config{}, fmt.Errorf("CHECKIN_OIDC_CLIENT_ID 与 CHECKIN_OIDC_CLIENT_SECRET 需要同时配置")
+	}
 	if strings.TrimSpace(cfg.Addr) == "" {
 		return Config{}, fmt.Errorf("监听地址不能为空")
 	}
@@ -94,10 +94,16 @@ func Load() (Config, error) {
 	if _, err := time.LoadLocation(cfg.Timezone); err != nil {
 		return Config{}, fmt.Errorf("时区 %q 无效: %w", cfg.Timezone, err)
 	}
-	for name, raw := range map[string]string{"UIAS": cfg.UIASBase, "QFHY": cfg.QFHYBase, "OAA": cfg.OAABase} {
+	for name, raw := range map[string]string{"UIAS": cfg.UIASBase, "QFHY": cfg.QFHYBase, "OAA": cfg.OAABase, "OIDC": cfg.OIDC.Issuer} {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return Config{}, fmt.Errorf("%s 地址无效: %q", name, raw)
+		}
+	}
+	if cfg.OIDC.RedirectURL != "" {
+		u, err := url.Parse(cfg.OIDC.RedirectURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Fragment != "" {
+			return Config{}, fmt.Errorf("CHECKIN_OIDC_REDIRECT_URL 无效: %q", cfg.OIDC.RedirectURL)
 		}
 	}
 	return cfg, nil

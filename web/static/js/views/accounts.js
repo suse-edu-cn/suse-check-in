@@ -1,6 +1,6 @@
 import { api } from "../core/api.js";
 import { state, accountStatusTone, cleanStatus } from "../core/state.js";
-import { $, esc, formatTime, initialOf } from "../core/utils.js";
+import { $, esc, formatTime, icon, initialOf } from "../core/utils.js";
 import { toast } from "../ui/feedback.js";
 import { cancelWechatLogin, completeWechatLogin, getWechatStatus, startWechatLogin } from "../services/wechat.js";
 
@@ -32,46 +32,41 @@ function accountStatusText(account) {
   return `${cleanStatus(account.lastStatus)}${time}`;
 }
 
+function sessionText(account) {
+  if (account.loginType === "wechat") return account.rememberValid ? "扫码会话有效" : "扫码会话已过期";
+  if (!account.hasRememberMe) return "";
+  return account.rememberValid ? "免密会话有效" : "免密会话已过期";
+}
+
 function accountCard(account) {
   const isWechat = account.loginType === "wechat";
   const campus = campusSummary(account.campus);
-  const tone = `tone-${Number(account.id) % 5}`;
   const statusTone = accountStatusTone(account.lastStatus);
-  const typeBadge = `<span class="badge ${isWechat ? "wechat" : "neutral"}">${isWechat ? "微信扫码" : "密码登录"}</span>`;
-  let sessionBadge = "";
-  if (isWechat) {
-    sessionBadge = account.rememberValid
-      ? '<span class="badge ok">扫码会话有效</span>'
-      : '<span class="badge bad">扫码会话已过期</span>';
-  } else if (account.hasRememberMe) {
-    sessionBadge = account.rememberValid
-      ? '<span class="badge ok">免密会话有效</span>'
-      : '<span class="badge neutral">免密会话已过期</span>';
-  }
+  const typeText = isWechat ? "微信扫码" : "密码登录";
+  const session = sessionText(account);
+  const sessionMeta =
+    isWechat && account.rememberExpiresAt ? `（至 ${formatTime(account.rememberExpiresAt)}）` : "";
+  const note = [typeText, session ? `${session}${sessionMeta}` : "", `${campus.name} ${campus.count} 个点位`]
+    .filter(Boolean)
+    .join(" · ");
   const quickAction =
     isWechat && !account.rememberValid
-      ? `<button class="btn tiny primary" type="button" data-action="rescan" data-id="${esc(account.id)}">重新扫码</button>`
-      : `<button class="btn tiny ghost" type="button" data-action="run" data-id="${esc(account.id)}">运行</button>`;
-  const sessionMeta =
-    isWechat && account.rememberExpiresAt
-      ? ` · 会话至 ${esc(formatTime(account.rememberExpiresAt))}`
-      : "";
+      ? `<button class="btn small" type="button" data-action="rescan" data-id="${esc(account.id)}">重新扫码</button>`
+      : `<button class="btn ghost small" type="button" data-action="run" data-id="${esc(account.id)}">运行</button>`;
   return `<div class="account">
-    <div class="avatar ${tone}">${esc(accountInitial(account))}</div>
-    <div class="account-main">
-      <div class="account-title">
+    <div class="avatar" aria-hidden="true">${esc(accountInitial(account))}</div>
+    <div class="row-main">
+      <div class="row-title">
         <strong>${esc(account.name || account.studentId)}</strong>
-        <span class="badge neutral">${esc(account.studentId)}</span>
-        ${typeBadge}
-        ${sessionBadge}
+        <span class="row-meta mono">${esc(account.studentId)}</span>
       </div>
-      <p class="account-meta">${esc(campus.name)} · ${esc(campus.count)} 个内置点位${sessionMeta}</p>
-      <p class="account-status"><span class="mini-dot ${statusTone}"></span><span>${esc(accountStatusText(account))}</span></p>
+      <p class="row-note">${esc(note)}</p>
+      <p class="row-status"><span class="punch ${statusTone}"></span><span>${esc(accountStatusText(account))}</span></p>
     </div>
     <div class="account-actions">
       ${quickAction}
       <div class="dropdown">
-        <button class="icon-btn small" type="button" data-menu-trigger aria-haspopup="menu" aria-expanded="false" aria-label="更多操作">⋯</button>
+        <button class="icon-btn" type="button" data-menu-trigger aria-haspopup="menu" aria-expanded="false" aria-label="更多操作">${icon("more")}</button>
         <div class="menu account-menu" role="menu" hidden>
           <button class="menu-item" type="button" role="menuitem" data-action="run" data-id="${esc(account.id)}">立即运行</button>
           <button class="menu-item" type="button" role="menuitem" data-action="edit" data-id="${esc(account.id)}">编辑账号</button>
@@ -108,11 +103,9 @@ export function renderAccounts() {
 
   const container = $("accounts");
   if (!accounts.length) {
-    container.innerHTML = `<div class="empty-state">
-      <span class="empty-mark">+</span>
-      <strong>还没有打卡账号</strong>
-      <p>添加密码账号，或使用微信扫码登录。</p>
-      <button class="btn ghost small" type="button" data-action="add">添加第一个账号</button>
+    container.innerHTML = `<div class="empty-block">
+      <p>还没有打卡账号，支持 UIAS 账号密码和微信扫码</p>
+      <button class="btn small" type="button" data-action="add">添加第一个账号</button>
     </div>`;
     return;
   }
@@ -176,7 +169,7 @@ function updateCampusHint() {
 function setScanBadge(text, tone = "neutral") {
   const badge = $("wechat-status-badge");
   badge.textContent = text;
-  badge.className = `badge ${tone}`;
+  badge.className = tone === "neutral" ? "state-text" : `state-text ${tone}`;
 }
 
 function setScanPlaceholder(text, kind = "") {
@@ -265,7 +258,7 @@ function applyScanView(view) {
     }
   } else if (scan.status === "waiting") {
     scan.session = null;
-    setScanBadge("等待扫码", "neutral");
+    setScanBadge("等待扫码");
     $("wechat-status-text").textContent = "请使用微信扫描二维码，二维码 5 分钟内有效。";
     if (view.qrCode) {
       $("wechat-qr-image").src = view.qrCode;
@@ -392,7 +385,7 @@ function openAccountDialog(account, options = {}) {
   $("account-login-type").disabled = !!account;
   $("account-student").value = account ? account.studentId : "";
   $("account-password").value = "";
-  $("account-password").placeholder = account ? "留空表示不修改密码" : "请输入 UIAS 密码";
+  $("account-password").placeholder = account ? "留空表示不修改密码" : "UIAS 密码";
   $("account-name").value = account && account.loginType !== "wechat" ? account.name || "" : "";
   $("wechat-student").value = account && account.loginType === "wechat" ? account.studentId : "";
   $("wechat-name").value = account && account.loginType === "wechat" ? account.name || "" : "";

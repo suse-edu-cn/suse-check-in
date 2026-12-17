@@ -299,41 +299,6 @@ func TestWechatAccountSaveAndUpdate(t *testing.T) {
 	}
 }
 
-func TestScheduleNotificationSettings(t *testing.T) {
-	dir := t.TempDir()
-	st := newStore(t, dir)
-	saved, err := st.SaveSchedule(1, Schedule{
-		TimeOfDay:            "07:00",
-		MaxRetries:           1,
-		RetryIntervalMinutes: 1,
-		NotifyEnabled:        true,
-		NotifyEmail:          " notify@example.com ",
-	})
-	if err != nil {
-		t.Fatalf("SaveSchedule: %v", err)
-	}
-	if !saved.NotifyEnabled || saved.NotifyEmail != "notify@example.com" {
-		t.Fatalf("saved = %+v", saved)
-	}
-
-	if _, err := st.SaveSchedule(1, Schedule{
-		TimeOfDay: "07:00", MaxRetries: 1, RetryIntervalMinutes: 1, NotifyEnabled: true,
-	}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("missing email error = %v", err)
-	}
-	if _, err := st.SaveSchedule(1, Schedule{
-		TimeOfDay: "07:00", MaxRetries: 1, RetryIntervalMinutes: 1, NotifyEnabled: true, NotifyEmail: "bad",
-	}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("invalid email error = %v", err)
-	}
-
-	reopened := newStore(t, dir)
-	sch := reopened.Schedule(1)
-	if !sch.NotifyEnabled || sch.NotifyEmail != "notify@example.com" {
-		t.Fatalf("reopened notification = %+v", sch)
-	}
-}
-
 func TestDeleteRemovesFromScheduleAndRunsOrdering(t *testing.T) {
 	st := newStore(t, t.TempDir())
 	a1, _ := st.AddAccount(1, input("20240020", "a"))

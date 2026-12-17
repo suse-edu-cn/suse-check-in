@@ -19,6 +19,7 @@ import (
 	"suse-checkin/internal/checkin"
 	"suse-checkin/internal/config"
 	"suse-checkin/internal/oaa"
+	"suse-checkin/internal/oidc"
 	"suse-checkin/internal/scheduler"
 	"suse-checkin/internal/store"
 	"suse-checkin/internal/upstream"
@@ -214,7 +215,7 @@ func (f *fakeOAA) handle(w http.ResponseWriter, r *http.Request) {
 
 func newTestServer(t *testing.T) (*Server, *store.Store, string) {
 	t.Helper()
-	return newTestServerWithNotify(t, true)
+	return buildTestServer(t, t.TempDir())
 }
 
 type fakeWechatService struct {
@@ -275,12 +276,12 @@ func defaultFakeWechat() *fakeWechatService {
 	}
 }
 
-func newTestServerWithNotify(t *testing.T, notificationsAvailable bool) (*Server, *store.Store, string) {
+func buildTestServer(t *testing.T, dir string) (*Server, *store.Store, string) {
 	t.Helper()
-	return buildTestServer(t, t.TempDir(), notificationsAvailable)
+	return buildTestServerWithOIDC(t, dir, nil, config.OIDCConfig{})
 }
 
-func buildTestServer(t *testing.T, dir string, notificationsAvailable bool) (*Server, *store.Store, string) {
+func buildTestServerWithOIDC(t *testing.T, dir string, oidcClient *oidc.Client, oidcCfg config.OIDCConfig) (*Server, *store.Store, string) {
 	t.Helper()
 	fake := newFakeOAA(t)
 	st, err := store.New(dir)
@@ -299,6 +300,7 @@ func buildTestServer(t *testing.T, dir string, notificationsAvailable bool) (*Se
 		QFHYBase:    "http://127.0.0.1:1",
 		OAABase:     fake.url,
 		HTTPTimeout: 2 * time.Second,
+		OIDC:        oidcCfg,
 	}
 	client := upstream.New(cfg.UIASBase, cfg.QFHYBase, cfg.HTTPTimeout)
 	svc, err := checkin.New(checkin.Options{
@@ -312,12 +314,12 @@ func buildTestServer(t *testing.T, dir string, notificationsAvailable bool) (*Se
 	if err != nil {
 		t.Fatal(err)
 	}
-	sched := scheduler.New(st, svc, nil, loc, nil)
+	sched := scheduler.New(st, svc, loc, nil)
 	oaaClient, err := oaa.New(cfg.OAABase, cfg.HTTPTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(cfg, st, svc, sched, oaaClient, defaultFakeWechat(), notificationsAvailable, nil)
+	srv, err := New(cfg, st, svc, sched, oaaClient, defaultFakeWechat(), oidcClient, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,12 +328,7 @@ func buildTestServer(t *testing.T, dir string, notificationsAvailable bool) (*Se
 
 func newTestHTTP(t *testing.T) (*httptest.Server, *Server, *store.Store, string) {
 	t.Helper()
-	return newTestHTTPWithNotify(t, true)
-}
-
-func newTestHTTPWithNotify(t *testing.T, notificationsAvailable bool) (*httptest.Server, *Server, *store.Store, string) {
-	t.Helper()
-	srv, st, dir := newTestServerWithNotify(t, notificationsAvailable)
+	srv, st, dir := newTestServer(t)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts, srv, st, dir
@@ -339,12 +336,7 @@ func newTestHTTPWithNotify(t *testing.T, notificationsAvailable bool) (*httptest
 
 func newAuthedTestHTTP(t *testing.T) (*httptest.Server, string, *Server, *store.Store, string) {
 	t.Helper()
-	return newAuthedTestHTTPWithNotify(t, true)
-}
-
-func newAuthedTestHTTPWithNotify(t *testing.T, notificationsAvailable bool) (*httptest.Server, string, *Server, *store.Store, string) {
-	t.Helper()
-	ts, srv, st, dir := newTestHTTPWithNotify(t, notificationsAvailable)
+	ts, srv, st, dir := newTestHTTP(t)
 	token, _, _ := loginTest(t, ts)
 	return ts, token, srv, st, dir
 }
@@ -749,77 +741,6 @@ func TestScheduleAPI(t *testing.T) {
 	}
 }
 
-func TestScheduleNotificationSettings(t *testing.T) {
-	ts, token, _, st, _ := newAuthedTestHTTP(t)
-	view := createAccount(t, ts, token, "20240012")
-	body := map[string]any{
-		"enabled":              true,
-		"timeOfDay":            "07:30",
-		"accountIds":           []int64{view.ID},
-		"maxRetries":           2,
-		"retryIntervalMinutes": 3,
-		"notifyEnabled":        true,
-		"notifyEmail":          " notify@example.com ",
-	}
-	resp, raw := authRequest(t, ts.Client(), token, http.MethodPut, ts.URL+"/api/schedule", body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("schedule status = %d, body = %s", resp.StatusCode, raw)
-	}
-	var saved store.Schedule
-	if err := json.Unmarshal(raw, &saved); err != nil {
-		t.Fatal(err)
-	}
-	if !saved.NotifyEnabled || saved.NotifyEmail != "notify@example.com" {
-		t.Fatalf("saved notification = %+v", saved)
-	}
-	if got := st.Schedule(testOwner); !got.NotifyEnabled || got.NotifyEmail != "notify@example.com" {
-		t.Fatalf("store notification = %+v", got)
-	}
-
-	resp, raw = authRequest(t, ts.Client(), token, http.MethodGet, ts.URL+"/api/state", nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("state status = %d", resp.StatusCode)
-	}
-	var state stateResponse
-	if err := json.Unmarshal(raw, &state); err != nil {
-		t.Fatal(err)
-	}
-	if !state.NotificationsAvailable {
-		t.Fatal("notificationsAvailable = false")
-	}
-	if !state.Schedule.NotifyEnabled || state.Schedule.NotifyEmail != "notify@example.com" {
-		t.Fatalf("state schedule = %+v", state.Schedule)
-	}
-
-	for _, email := range []string{"", "not-an-email", "a@b" + strings.Repeat("c", 300)} {
-		body["notifyEmail"] = email
-		resp, raw = authRequest(t, ts.Client(), token, http.MethodPut, ts.URL+"/api/schedule", body)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("email %q status = %d, body = %s", email, resp.StatusCode, raw)
-		}
-	}
-
-	ts2, token2, _, _, _ := newAuthedTestHTTPWithNotify(t, false)
-	unavailable := map[string]any{
-		"enabled":              false,
-		"timeOfDay":            "07:00",
-		"accountIds":           []int64{},
-		"maxRetries":           1,
-		"retryIntervalMinutes": 1,
-		"notifyEnabled":        true,
-		"notifyEmail":          "notify@example.com",
-	}
-	resp, raw = authRequest(t, ts2.Client(), token2, http.MethodPut, ts2.URL+"/api/schedule", unavailable)
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "SMTP") {
-		t.Fatalf("unavailable status = %d, body = %s", resp.StatusCode, raw)
-	}
-	unavailable["notifyEnabled"] = false
-	resp, _ = authRequest(t, ts2.Client(), token2, http.MethodPut, ts2.URL+"/api/schedule", unavailable)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("disabled notification status = %d", resp.StatusCode)
-	}
-}
-
 func TestRunAPIAndAsyncFailure(t *testing.T) {
 	ts, token, _, st, _ := newAuthedTestHTTP(t)
 	view := createAccount(t, ts, token, "20240020")
@@ -987,8 +908,6 @@ func TestCrossUserIsolation(t *testing.T) {
 		"accountIds":           []int64{acc.ID},
 		"maxRetries":           1,
 		"retryIntervalMinutes": 1,
-		"notifyEnabled":        false,
-		"notifyEmail":          "",
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("save schedule status = %d, body = %s", resp.StatusCode, raw)
@@ -1031,8 +950,6 @@ func TestCrossUserIsolation(t *testing.T) {
 		"accountIds":           []int64{acc.ID},
 		"maxRetries":           1,
 		"retryIntervalMinutes": 1,
-		"notifyEnabled":        false,
-		"notifyEmail":          "",
 	})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("cross-owner schedule status = %d", resp.StatusCode)
@@ -1067,7 +984,7 @@ func TestLegacyStateClaimedByFirstLogin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(legacyStateJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, _, _ := buildTestServer(t, dir, true)
+	srv, _, _ := buildTestServer(t, dir)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 

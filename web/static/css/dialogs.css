@@ -1,71 +1,65 @@
 .dialog {
-  width: min(720px, calc(100vw - 24px));
-  max-height: min(90vh, 900px);
-  padding: 22px;
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(88vh, 860px);
+  padding: 24px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 22px;
-  background: #ffffff;
-  box-shadow: 0 30px 90px rgba(12, 32, 29, 0.24);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
 }
 
 .dialog::backdrop {
-  background: rgba(12, 32, 29, 0.44);
-  backdrop-filter: blur(4px);
+  background: rgba(31, 27, 22, 0.36);
 }
 
 .dialog-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  margin-bottom: 18px;
+  gap: 12px;
+  margin-bottom: 20px;
 }
 
 .dialog-head h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 740;
-  letter-spacing: -0.03em;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .dialog-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 
 .dialog-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 9px;
-  padding-top: 15px;
+  gap: 8px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 
-.dialog-actions .tag {
-  margin-right: auto;
-}
-
 .account-dialog {
-  width: min(780px, calc(100vw - 24px));
+  width: min(740px, calc(100vw - 32px));
 }
 
 .schedule-dialog {
-  width: min(680px, calc(100vw - 24px));
+  width: min(640px, calc(100vw - 32px));
 }
 
 .wechat-panel {
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface-soft);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
 }
 
 .qr-layout {
   display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
+  grid-template-columns: 176px minmax(0, 1fr);
   gap: 16px;
   align-items: center;
 }
@@ -75,13 +69,11 @@
   place-items: center;
   width: 100%;
   aspect-ratio: 1;
-  padding: 10px;
+  padding: 8px;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 16px;
-  background:
-    radial-gradient(rgba(20, 35, 31, 0.06) 1px, transparent 1px) 0 0 / 12px 12px,
-    #ffffff;
+  border-radius: var(--radius-lg);
+  background: #ffffff;
 }
 
 .qr-box img {
@@ -89,40 +81,37 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 8px;
 }
 
 .qr-placeholder {
-  max-width: 150px;
+  max-width: 140px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   text-align: center;
 }
 
 .qr-placeholder.success {
   color: var(--ok);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .qr-copy {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7px;
+  gap: 6px;
 }
 
 .qr-copy h3 {
-  margin: 0;
   font-size: 15px;
-  font-weight: 720;
+  font-weight: 600;
 }
 
 .qr-copy p {
-  margin: 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
@@ -130,22 +119,24 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .scan-result {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin-top: 14px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #ffffff;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 
 .sample-dialog {
-  width: min(540px, calc(100vw - 24px));
+  width: min(520px, calc(100vw - 32px));
+}
+
+.sample-dialog .dialog-head {
+  margin-bottom: 16px;
 }
 
 .sample-dialog img {
@@ -153,6 +144,6 @@
   width: 100%;
   height: auto;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg);
 }

@@ -12,6 +12,8 @@ export const auth = {
   user: null,
   ready: false,
   refreshing: null,
+  // "bearer"：OAA 密码登录的双 token；"cookie"：OIDC 授权码登录的服务端会话 Cookie
+  mode: "",
 };
 
 function storageGet(key) {
@@ -53,6 +55,7 @@ export function loadSession() {
   auth.refreshToken = storageGet(STORAGE_KEYS.refresh);
   auth.device = storageGet(STORAGE_KEYS.device) || newDeviceId();
   storageSet(STORAGE_KEYS.device, auth.device);
+  auth.mode = auth.accessToken || auth.refreshToken ? "bearer" : "";
   const cachedUser = storageGet(STORAGE_KEYS.user);
   if (cachedUser) {
     try {
@@ -72,6 +75,7 @@ export function saveTokens(data) {
     auth.refreshToken = data.refresh_token;
     storageSet(STORAGE_KEYS.refresh, data.refresh_token);
   }
+  if (data && (data.token || data.refresh_token)) auth.mode = "bearer";
 }
 
 export function saveUser(user) {
@@ -84,6 +88,7 @@ export function clearSession() {
   auth.accessToken = "";
   auth.refreshToken = "";
   auth.user = null;
+  auth.mode = "";
   auth.ready = false;
   storageRemove(STORAGE_KEYS.access);
   storageRemove(STORAGE_KEYS.refresh);

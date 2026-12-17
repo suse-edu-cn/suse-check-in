@@ -41,6 +41,7 @@ export async function refreshSession() {
     try {
       const res = await fetch("/api/auth/refresh", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: auth.refreshToken }),
       });
@@ -70,6 +71,7 @@ export async function rawRequest(path, options = {}, retry = true) {
   const opts = {
     method: options.method || "GET",
     headers,
+    credentials: "same-origin",
   };
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -77,13 +79,19 @@ export async function rawRequest(path, options = {}, retry = true) {
   }
   const res = await fetch(path, opts);
   if (res.status === 401 && retry && !isAuthCall(path)) {
-    const result = await refreshSession();
-    if (result === "ok") return rawRequest(path, options, false);
-    if (result === "invalid") {
+    if (auth.mode === "bearer" && auth.refreshToken) {
+      const result = await refreshSession();
+      if (result === "ok") return rawRequest(path, options, false);
+      if (result === "invalid") {
+        expireSession();
+        throw new ApiError("登录已过期，请重新登录", 401);
+      }
+      throw new ApiError("续期登录状态失败，请稍后重试", 0);
+    }
+    if (auth.mode === "cookie") {
       expireSession();
       throw new ApiError("登录已过期，请重新登录", 401);
     }
-    throw new ApiError("续期登录状态失败，请稍后重试", 0);
   }
   return res;
 }

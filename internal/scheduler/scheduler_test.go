@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -32,21 +31,6 @@ func (f *fakeRunner) RunAccounts(_ context.Context, ownerID uint64, accountIDs [
 }
 
 func (f *fakeRunner) IsRunning() bool { return f.running }
-
-type notifyCall struct {
-	to         string
-	run        store.Run
-	maxRetries int
-}
-
-type fakeNotifier struct {
-	calls chan notifyCall
-}
-
-func (f *fakeNotifier) NotifyFailure(_ context.Context, to string, run store.Run, maxRetries int) error {
-	f.calls <- notifyCall{to: to, run: run, maxRetries: maxRetries}
-	return nil
-}
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
@@ -121,7 +105,7 @@ func TestNextRunAt(t *testing.T) {
 func TestStatusReflectsSchedule(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	st := newStore(t)
-	sched := New(st, &fakeRunner{calls: make(chan runCall, 1)}, nil, loc, nil)
+	sched := New(st, &fakeRunner{calls: make(chan runCall, 1)}, loc, nil)
 
 	if got := sched.Status(1); got.Enabled || got.Message != "定时打卡未启用" {
 		t.Fatalf("disabled status = %+v", got)
@@ -160,7 +144,7 @@ func TestCheckRunsDueSchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &fakeRunner{calls: make(chan runCall, 1)}
-	sched := New(st, runner, nil, loc, nil)
+	sched := New(st, runner, loc, nil)
 	sched.check(context.Background())
 
 	select {
@@ -205,7 +189,7 @@ func TestCheckSkipsNotDueAlreadyRunAndStale(t *testing.T) {
 				}
 			}
 			runner := &fakeRunner{calls: make(chan runCall, 1)}
-			sched := New(st, runner, nil, loc, nil)
+			sched := New(st, runner, loc, nil)
 			sched.check(context.Background())
 			select {
 			case <-runner.calls:
@@ -228,7 +212,7 @@ func TestCheckSkipsWhileRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &fakeRunner{calls: make(chan runCall, 1), running: true}
-	sched := New(st, runner, nil, loc, nil)
+	sched := New(st, runner, loc, nil)
 	sched.check(context.Background())
 	select {
 	case <-runner.calls:
@@ -251,7 +235,7 @@ func TestCheckHandlesMultipleOwnersSerially(t *testing.T) {
 		}
 	}
 	runner := &fakeRunner{calls: make(chan runCall, 4)}
-	sched := New(st, runner, nil, loc, nil)
+	sched := New(st, runner, loc, nil)
 
 	sched.check(context.Background())
 	if len(runner.calls) != 1 {
@@ -279,94 +263,10 @@ func TestCheckHandlesMultipleOwnersSerially(t *testing.T) {
 	}
 }
 
-func TestFailedResults(t *testing.T) {
-	results := []store.AccountResult{
-		{Status: "success"},
-		{Status: "already_checked"},
-		{Status: "no_task"},
-		{Status: "login_failed"},
-		{Status: "error"},
-	}
-	failed := failedResults(results)
-	if len(failed) != 2 || failed[0].Status != "login_failed" || failed[1].Status != "error" {
-		t.Fatalf("failed = %+v", failed)
-	}
-}
-
-func TestShouldNotify(t *testing.T) {
-	failed := store.Run{Results: []store.AccountResult{{Status: "login_failed"}}}
-	succeeded := store.Run{Results: []store.AccountResult{{Status: "success"}, {Status: "no_task"}}}
-	base := store.Schedule{NotifyEnabled: true, NotifyEmail: "notify@example.com"}
-
-	if !shouldNotify(base, failed) {
-		t.Fatal("expected notification")
-	}
-	if shouldNotify(store.Schedule{NotifyEmail: "notify@example.com"}, failed) {
-		t.Fatal("notified while disabled")
-	}
-	if shouldNotify(store.Schedule{NotifyEnabled: true}, failed) {
-		t.Fatal("notified without recipient")
-	}
-	if shouldNotify(base, succeeded) {
-		t.Fatal("notified without failures")
-	}
-	if shouldNotify(base, store.Run{}) {
-		t.Fatal("notified without results")
-	}
-}
-
-func TestCheckSendsFailureNotification(t *testing.T) {
-	loc, _ := time.LoadLocation("Asia/Shanghai")
-	st := newStore(t)
-	acc := addAccount(t, st, 5, "20240005")
-	now := time.Now().In(loc)
-	if _, err := st.SaveSchedule(5, store.Schedule{
-		Enabled:              true,
-		TimeOfDay:            now.Add(-30 * time.Second).Format("15:04:05"),
-		AccountIDs:           []int64{acc.ID},
-		MaxRetries:           2,
-		RetryIntervalMinutes: 1,
-		NotifyEnabled:        true,
-		NotifyEmail:          "notify@example.com",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	runner := &fakeRunner{
-		calls: make(chan runCall, 1),
-		result: store.Run{
-			Summary:    "成功 0，失败 1，共 1 个账号",
-			StartedAt:  time.Now(),
-			FinishedAt: time.Now(),
-			Results: []store.AccountResult{
-				{AccountID: acc.ID, StudentID: "20240005", Status: "login_failed", Message: "密码错误"},
-			},
-		},
-	}
-	notifier := &fakeNotifier{calls: make(chan notifyCall, 1)}
-	sched := New(st, runner, notifier, loc, nil)
-	sched.check(context.Background())
-
-	select {
-	case call := <-notifier.calls:
-		if call.to != "notify@example.com" || call.maxRetries != 2 {
-			t.Fatalf("notify call = %+v", call)
-		}
-		if len(call.run.Results) != 1 || call.run.Results[0].Status != "login_failed" {
-			t.Fatalf("notify run = %+v", call.run)
-		}
-	default:
-		t.Fatal("scheduler did not send failure notification")
-	}
-	if got := st.Schedule(5); !strings.Contains(got.LastResult, "失败通知已发送") {
-		t.Fatalf("notification status missing: %+v", got)
-	}
-}
-
 func TestStopBeforeStartDoesNotBlock(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	st := newStore(t)
-	sched := New(st, &fakeRunner{calls: make(chan runCall, 1)}, nil, loc, nil)
+	sched := New(st, &fakeRunner{calls: make(chan runCall, 1)}, loc, nil)
 	done := make(chan struct{})
 	go func() {
 		sched.Stop()

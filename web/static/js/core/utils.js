@@ -14,6 +14,11 @@ export function esc(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ESC_MAP[ch]);
 }
 
+export function icon(name, className = "") {
+  const cls = className ? `icon ${className}` : "icon";
+  return `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+}
+
 export function formatTime(value) {
   if (!value) return "—";
   const date = new Date(value);

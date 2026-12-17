@@ -1,10 +1,10 @@
 @media (max-width: 1040px) {
   .dashboard {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 0.82fr);
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 0.85fr);
   }
 
-  .status-next strong {
-    font-size: 48px;
+  .time-value strong {
+    font-size: 56px;
   }
 }
 
@@ -22,15 +22,15 @@
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .app {
-    padding: 20px 14px 34px;
+    padding: 16px 16px 32px;
   }
 
   .topbar {
-    align-items: flex-start;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: 12px;
+    margin-bottom: 16px;
   }
 
   .topbar-actions {
@@ -42,54 +42,59 @@
     margin-left: auto;
   }
 
-  .meta-time {
-    margin-left: 0;
-  }
-
   .card {
     padding: 16px;
-    border-radius: 20px;
+  }
+
+  .time-board {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .time-value strong {
+    font-size: 48px;
+  }
+
+  .time-last {
+    max-width: 100%;
+    padding-bottom: 0;
+    text-align: left;
+  }
+
+  /* 小屏下缩放后的刻度标签会小于 11px，直接隐藏，只保留刻度和标记 */
+  .rail-label {
+    display: none;
+  }
+
+  .stat-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+
+  .stat:nth-child(3) {
+    padding-left: 0;
+    border-left: 0;
   }
 
   .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .setting-group {
-    grid-template-columns: 1fr;
-  }
-
-  .status-main {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .status-next strong {
-    font-size: 44px;
-  }
-
-  .status-last {
-    max-width: 100%;
-    align-items: flex-start;
-    text-align: left;
-  }
-
   .account {
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 36px minmax(0, 1fr);
     gap: 10px;
   }
 
   .avatar {
-    width: 40px;
-    height: 40px;
-    border-radius: 12px;
+    width: 36px;
+    height: 36px;
+    font-size: 14px;
   }
 
   .account-actions {
     grid-column: 2;
-    justify-content: flex-start;
-    margin-top: 4px;
+    margin-top: 2px;
   }
 
   .account-menu {
@@ -102,40 +107,38 @@
   }
 
   .qr-box {
-    width: min(220px, 100%);
-    margin: 0 auto;
+    width: min(200px, 100%);
   }
 
   .scan-result {
     grid-template-columns: 1fr;
   }
 
-  .dialog {
-    padding: 17px;
+  .run-body {
+    padding-left: 0;
+  }
+
+  .login-card {
+    padding: 24px;
   }
 }
 
 @media (max-width: 520px) {
-  .brand-mark {
-    width: 42px;
-    height: 42px;
-    border-radius: 13px;
-  }
-
-  .brand h1 {
-    font-size: 23px;
-  }
-
-  .user-trigger {
-    padding-right: 7px;
-  }
-
   .user-copy {
     display: none;
   }
 
-  .run-body {
-    grid-template-columns: 1fr;
+  .user-trigger {
+    padding-right: 4px;
+  }
+
+  .time-value strong {
+    font-size: 44px;
+  }
+
+  .run summary {
+    grid-template-columns: 8px minmax(0, 1fr) auto 16px;
+    gap: 8px;
   }
 
   .check-list {

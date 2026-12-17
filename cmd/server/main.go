@@ -19,8 +19,8 @@ import (
 	"suse-checkin/internal/captcha"
 	"suse-checkin/internal/checkin"
 	"suse-checkin/internal/config"
-	"suse-checkin/internal/notify"
 	"suse-checkin/internal/oaa"
+	"suse-checkin/internal/oidc"
 	"suse-checkin/internal/scheduler"
 	"suse-checkin/internal/server"
 	"suse-checkin/internal/store"
@@ -98,26 +98,26 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	notifier, err := notify.New(notify.Config{
-		Host:        cfg.SMTP.Host,
-		Port:        cfg.SMTP.Port,
-		Username:    cfg.SMTP.Username,
-		Password:    cfg.SMTP.Password,
-		From:        cfg.SMTP.From,
-		ImplicitTLS: cfg.SMTP.ImplicitTLS,
-		Timeout:     cfg.SMTP.Timeout,
-	}, logger)
-	if err != nil {
-		return fmt.Errorf("初始化邮件通知: %w", err)
-	}
-	sched := scheduler.New(st, svc, notifier, loc, logger)
+	sched := scheduler.New(st, svc, loc, logger)
 	oaaClient, err := oaa.New(cfg.OAABase, cfg.HTTPTimeout)
 	if err != nil {
 		return fmt.Errorf("初始化 OAA 认证: %w", err)
 	}
 	wechatSvc := wechat.New(client, st, logger)
 	defer wechatSvc.Close()
-	srv, err := server.New(cfg, st, svc, sched, oaaClient, wechatSvc, notifier.Available(), logger)
+	var oidcClient *oidc.Client
+	if cfg.OIDC.Enabled() {
+		oidcClient, err = oidc.New(oidc.Config{
+			Issuer:       cfg.OIDC.Issuer,
+			ClientID:     cfg.OIDC.ClientID,
+			ClientSecret: cfg.OIDC.ClientSecret,
+			Timeout:      cfg.HTTPTimeout,
+		})
+		if err != nil {
+			return fmt.Errorf("初始化 OIDC 登录: %w", err)
+		}
+	}
+	srv, err := server.New(cfg, st, svc, sched, oaaClient, wechatSvc, oidcClient, logger)
 	if err != nil {
 		return err
 	}
@@ -140,10 +140,10 @@ func run() error {
 	}()
 	sched.Start()
 	logger.Printf("OAA 认证服务: %s", cfg.OAABase)
-	if notifier.Available() {
-		logger.Printf("邮件失败通知已启用")
+	if oidcClient != nil {
+		logger.Printf("OIDC 授权码登录已启用: %s（client_id=%s，会话 %s）", cfg.OIDC.Issuer, cfg.OIDC.ClientID, cfg.OIDC.SessionTTL)
 	} else {
-		logger.Printf("邮件失败通知未配置（需要 CHECKIN_SMTP_USER 与 CHECKIN_SMTP_PASS）")
+		logger.Printf("OIDC 登录未启用（需要同时配置 CHECKIN_OIDC_CLIENT_ID 与 CHECKIN_OIDC_CLIENT_SECRET）")
 	}
 	logger.Printf("服务已启动: http://%s（监听 %s）", displayAddr(cfg.Addr), cfg.Addr)
 	if isWildcardAddr(cfg.Addr) {

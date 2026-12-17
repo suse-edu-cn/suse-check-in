@@ -39,8 +39,6 @@ type legacySchedule struct {
 	AccountIDs           []int64    `json:"accountIds"`
 	MaxRetries           int        `json:"maxRetries"`
 	RetryIntervalMinutes int        `json:"retryIntervalMinutes"`
-	NotifyEnabled        bool       `json:"notifyEnabled"`
-	NotifyEmail          string     `json:"notifyEmail"`
 	LastRunDate          string     `json:"lastRunDate"`
 	LastRunAt            *time.Time `json:"lastRunAt"`
 	LastResult           string     `json:"lastResult"`
@@ -165,11 +163,10 @@ func (s *Store) ClaimLegacy(ownerID uint64) (bool, error) {
 	}
 	if _, err := tx.Exec(
 		`INSERT INTO schedules (owner_id, enabled, time_of_day, max_retries, retry_interval_minutes,
-			notify_enabled, notify_email, last_run_date, last_run_at, last_result, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			last_run_date, last_run_at, last_result, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ownerID, boolInt(sch.Enabled), sch.TimeOfDay, sch.MaxRetries, sch.RetryIntervalMinutes,
-		boolInt(sch.NotifyEnabled), sch.NotifyEmail, sch.LastRunDate, formatTimePtr(sch.LastRunAt),
-		sch.LastResult, formatTime(time.Now().UTC()),
+		sch.LastRunDate, formatTimePtr(sch.LastRunAt), sch.LastResult, formatTime(time.Now().UTC()),
 	); err != nil {
 		return false, fmt.Errorf("迁移定时设置: %w", err)
 	}

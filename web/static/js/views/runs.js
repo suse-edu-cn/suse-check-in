@@ -1,6 +1,6 @@
 import { rawRequest, readJSON } from "../core/api.js";
 import { state, statusClass, statusLabel } from "../core/state.js";
-import { $, esc, formatTime } from "../core/utils.js";
+import { $, esc, formatTime, icon } from "../core/utils.js";
 
 let runsSignature = null;
 
@@ -13,6 +13,7 @@ function sampleURL(path) {
 
 function resultHTML(result) {
   const label = statusLabel(result.status);
+  const tone = statusClass(result.status) === "ok" ? "ok" : "bad";
   const message = String(result.message || "").trim();
   const detail = message && message !== label ? message : "";
   const task = result.taskName ? `任务：${result.taskName}` : "";
@@ -24,14 +25,15 @@ function resultHTML(result) {
   const sample = sampleURL(result.captchaSample);
   return `<div class="result">
     <div class="result-head">
+      <span class="punch ${tone}"></span>
       <strong>${esc(result.accountName || result.studentId || result.accountId)}</strong>
-      <span class="badge status ${statusClass(result.status)}">${esc(label)}</span>
+      <span class="result-state ${tone}">${esc(label)}</span>
       ${ocr ? `<span class="result-code">${esc(ocr)}</span>` : ""}
     </div>
     ${line ? `<p class="result-line">${esc(line)}</p>` : ""}
     ${
       result.locationAddress
-        ? `<p class="result-location">${esc(result.locationAddress)}${coords ? `<span> · ${esc(coords)}</span>` : ""}</p>`
+        ? `<p class="result-location">${esc(result.locationAddress)}${coords ? ` · ${esc(coords)}` : ""}</p>`
         : ""
     }
     ${sample ? `<button class="sample-link" type="button" data-sample="${esc(result.captchaSample)}">查看验证码样本</button>` : ""}
@@ -46,7 +48,7 @@ export function renderRuns() {
 
   const box = $("runs");
   if (!runs.length) {
-    box.innerHTML = '<p class="empty">还没有运行记录。</p>';
+    box.innerHTML = '<p class="empty-line">还没有运行记录</p>';
     return;
   }
   box.innerHTML = runs
@@ -55,14 +57,15 @@ export function renderRuns() {
       const failed = results.filter((result) => statusClass(result.status) === "bad").length;
       return `<details class="run">
         <summary>
-          <span class="run-dot ${failed ? "bad" : "ok"}"></span>
-          <div class="run-summary-main">
+          <span class="punch ${failed ? "bad" : "ok"}"></span>
+          <div class="row-main">
             <strong>${esc(run.summary || "运行完成")}</strong>
-            <span class="muted">${esc(formatTime(run.finishedAt || run.startedAt))}</span>
+            <span class="row-meta mono">${esc(formatTime(run.finishedAt || run.startedAt))}</span>
           </div>
-          <span class="badge neutral">${run.trigger === "scheduled" ? "定时" : "手动"}</span>
+          <span class="row-meta">${run.trigger === "scheduled" ? "定时" : "手动"}</span>
+          ${icon("chevron-down", "run-caret")}
         </summary>
-        <div class="run-body">${results.map(resultHTML).join("") || '<p class="empty">无结果</p>'}</div>
+        <div class="run-body">${results.map(resultHTML).join("") || '<p class="empty-line">没有结果</p>'}</div>
       </details>`;
     })
     .join("");

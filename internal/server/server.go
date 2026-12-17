@@ -20,6 +20,7 @@ import (
 	"suse-checkin/internal/config"
 	"suse-checkin/internal/locations"
 	"suse-checkin/internal/oaa"
+	"suse-checkin/internal/oidc"
 	"suse-checkin/internal/scheduler"
 	"suse-checkin/internal/store"
 	"suse-checkin/internal/version"
@@ -42,21 +43,21 @@ type WechatLoginService interface {
 }
 
 type Server struct {
-	cfg                    config.Config
-	st                     *store.Store
-	svc                    *checkin.Service
-	sched                  *scheduler.Scheduler
-	auth                   *oaa.Client
-	wechat                 WechatLoginService
-	notificationsAvailable bool
-	logger                 *log.Logger
-	loc                    *time.Location
-	handler                http.Handler
-	static                 http.Handler
-	index                  []byte
+	cfg     config.Config
+	st      *store.Store
+	svc     *checkin.Service
+	sched   *scheduler.Scheduler
+	auth    *oaa.Client
+	wechat  WechatLoginService
+	oidc    *oidc.Client
+	logger  *log.Logger
+	loc     *time.Location
+	handler http.Handler
+	static  http.Handler
+	index   []byte
 }
 
-func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *scheduler.Scheduler, auth *oaa.Client, wechatSvc WechatLoginService, notificationsAvailable bool, logger *log.Logger) (*Server, error) {
+func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *scheduler.Scheduler, auth *oaa.Client, wechatSvc WechatLoginService, oidcClient *oidc.Client, logger *log.Logger) (*Server, error) {
 	if auth == nil {
 		return nil, errors.New("OAA 认证客户端不能为空")
 	}
@@ -88,17 +89,17 @@ func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *schedu
 		logger = log.New(io.Discard, "", 0)
 	}
 	s := &Server{
-		cfg:                    cfg,
-		st:                     st,
-		svc:                    svc,
-		sched:                  sched,
-		auth:                   auth,
-		wechat:                 wechatSvc,
-		notificationsAvailable: notificationsAvailable,
-		logger:                 logger,
-		loc:                    loc,
-		static:                 staticHandler,
-		index:                  index,
+		cfg:    cfg,
+		st:     st,
+		svc:    svc,
+		sched:  sched,
+		auth:   auth,
+		wechat: wechatSvc,
+		oidc:   oidcClient,
+		logger: logger,
+		loc:    loc,
+		static: staticHandler,
+		index:  index,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/healthz", s.handleHealth)
@@ -106,6 +107,8 @@ func New(cfg config.Config, st *store.Store, svc *checkin.Service, sched *schedu
 	mux.HandleFunc("POST /api/auth/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", s.requireAuth(s.handleMe))
+	mux.HandleFunc("GET /api/auth/oidc/login", s.handleOIDCLogin)
+	mux.HandleFunc("GET /api/auth/oidc/callback", s.handleOIDCCallback)
 	mux.HandleFunc("POST /api/wechat/login", s.requireAuth(s.handleWechatStart))
 	mux.HandleFunc("GET /api/wechat/login/{id}", s.requireAuth(s.handleWechatStatus))
 	mux.HandleFunc("POST /api/wechat/login/{id}/complete", s.requireAuth(s.handleWechatComplete))
@@ -139,8 +142,6 @@ type scheduleRequest struct {
 	AccountIDs           []int64 `json:"accountIds"`
 	MaxRetries           int     `json:"maxRetries"`
 	RetryIntervalMinutes int     `json:"retryIntervalMinutes"`
-	NotifyEnabled        bool    `json:"notifyEnabled"`
-	NotifyEmail          string  `json:"notifyEmail"`
 }
 
 type runRequest struct {
@@ -148,19 +149,22 @@ type runRequest struct {
 }
 
 type stateResponse struct {
-	Accounts               []store.AccountView `json:"accounts"`
-	Campuses               []locations.Summary `json:"campuses"`
-	Schedule               store.Schedule      `json:"schedule"`
-	Scheduler              scheduler.Status    `json:"scheduler"`
-	Progress               checkin.Progress    `json:"progress"`
-	Runs                   []store.Run         `json:"runs"`
-	ServerTime             time.Time           `json:"serverTime"`
-	Timezone               string              `json:"timezone"`
-	NotificationsAvailable bool                `json:"notificationsAvailable"`
+	Accounts   []store.AccountView `json:"accounts"`
+	Campuses   []locations.Summary `json:"campuses"`
+	Schedule   store.Schedule      `json:"schedule"`
+	Scheduler  scheduler.Status    `json:"scheduler"`
+	Progress   checkin.Progress    `json:"progress"`
+	Runs       []store.Run         `json:"runs"`
+	ServerTime time.Time           `json:"serverTime"`
+	Timezone   string              `json:"timezone"`
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": version.Version})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"version":     version.Version,
+		"oidcEnabled": s.oidc != nil,
+	})
 }
 
 type loginRequest struct {
@@ -272,6 +276,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		cancel()
 	}
+	s.revokeSession(w, r)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -390,21 +395,31 @@ func oaaUserFrom(ctx context.Context) (oaa.User, bool) {
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
-		if !ok {
-			writeError(w, http.StatusUnauthorized, "请先登录")
-			return
-		}
-		ctx, cancel := s.oaaContext(r)
-		defer cancel()
-		user, err := s.auth.Validate(ctx, token)
-		if err != nil {
-			if errors.Is(err, oaa.ErrUnauthorized) {
-				writeError(w, http.StatusUnauthorized, "登录已过期，请重新登录")
+		if token, ok := bearerToken(r); ok {
+			ctx, cancel := s.oaaContext(r)
+			user, err := s.auth.Validate(ctx, token)
+			cancel()
+			if err != nil {
+				if errors.Is(err, oaa.ErrUnauthorized) {
+					writeError(w, http.StatusUnauthorized, "登录已过期，请重新登录")
+					return
+				}
+				s.logger.Printf("[server] OAA 校验登录状态失败: %v", err)
+				writeError(w, http.StatusBadGateway, "OAA 认证服务暂不可用")
 				return
 			}
-			s.logger.Printf("[server] OAA 校验登录状态失败: %v", err)
-			writeError(w, http.StatusBadGateway, "OAA 认证服务暂不可用")
+			s.claimLegacy(user)
+			next(w, r.WithContext(context.WithValue(r.Context(), oaaUserKey{}, user)))
+			return
+		}
+		user, ok, err := s.sessionUser(r)
+		if err != nil {
+			s.logger.Printf("[server] 读取会话失败: %v", err)
+			writeError(w, http.StatusInternalServerError, "读取登录状态失败，请重新登录")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "请先登录")
 			return
 		}
 		s.claimLegacy(user)
@@ -460,15 +475,14 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	snap := s.st.Snapshot(user.UserID, 50)
 	writeJSON(w, http.StatusOK, stateResponse{
-		Accounts:               snap.Accounts,
-		Campuses:               locations.Summaries(),
-		Schedule:               snap.Schedule,
-		Scheduler:              s.sched.Status(user.UserID),
-		Progress:               s.svc.ProgressFor(user.UserID),
-		Runs:                   snap.Runs,
-		ServerTime:             time.Now().In(s.loc),
-		Timezone:               s.cfg.Timezone,
-		NotificationsAvailable: s.notificationsAvailable,
+		Accounts:   snap.Accounts,
+		Campuses:   locations.Summaries(),
+		Schedule:   snap.Schedule,
+		Scheduler:  s.sched.Status(user.UserID),
+		Progress:   s.svc.ProgressFor(user.UserID),
+		Runs:       snap.Runs,
+		ServerTime: time.Now().In(s.loc),
+		Timezone:   s.cfg.Timezone,
 	})
 }
 
@@ -567,18 +581,12 @@ func (s *Server) handleSaveSchedule(w http.ResponseWriter, r *http.Request) {
 		writeDecodeError(w, err)
 		return
 	}
-	if req.NotifyEnabled && !s.notificationsAvailable {
-		writeError(w, http.StatusBadRequest, "服务端未配置 SMTP 发信邮箱，暂不能开启失败通知")
-		return
-	}
 	saved, err := s.st.SaveSchedule(user.UserID, store.Schedule{
 		Enabled:              req.Enabled,
 		TimeOfDay:            req.TimeOfDay,
 		AccountIDs:           req.AccountIDs,
 		MaxRetries:           req.MaxRetries,
 		RetryIntervalMinutes: req.RetryIntervalMinutes,
-		NotifyEnabled:        req.NotifyEnabled,
-		NotifyEmail:          req.NotifyEmail,
 	})
 	if err != nil {
 		s.writeStoreError(w, err)

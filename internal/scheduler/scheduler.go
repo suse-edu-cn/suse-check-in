@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,10 +21,6 @@ type Runner interface {
 	IsRunning() bool
 }
 
-type Notifier interface {
-	NotifyFailure(ctx context.Context, to string, run store.Run, maxRetries int) error
-}
-
 type Status struct {
 	Enabled     bool       `json:"enabled"`
 	NextRun     *time.Time `json:"nextRun,omitempty"`
@@ -36,12 +31,11 @@ type Status struct {
 }
 
 type Scheduler struct {
-	store    *store.Store
-	runner   Runner
-	notifier Notifier
-	loc      *time.Location
-	logger   *log.Logger
-	now      func() time.Time
+	store  *store.Store
+	runner Runner
+	loc    *time.Location
+	logger *log.Logger
+	now    func() time.Time
 
 	wake chan struct{}
 	stop chan struct{}
@@ -56,20 +50,19 @@ type Scheduler struct {
 	runningOwner uint64
 }
 
-func New(st *store.Store, runner Runner, notifier Notifier, loc *time.Location, logger *log.Logger) *Scheduler {
+func New(st *store.Store, runner Runner, loc *time.Location, logger *log.Logger) *Scheduler {
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
 	return &Scheduler{
-		store:    st,
-		runner:   runner,
-		notifier: notifier,
-		loc:      loc,
-		logger:   logger,
-		now:      time.Now,
-		wake:     make(chan struct{}, 1),
-		stop:     make(chan struct{}),
-		done:     make(chan struct{}),
+		store:  st,
+		runner: runner,
+		loc:    loc,
+		logger: logger,
+		now:    time.Now,
+		wake:   make(chan struct{}, 1),
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 }
 
@@ -208,9 +201,6 @@ func (s *Scheduler) runPlan(ctx context.Context, plan store.ScheduledPlan, today
 	if summary == "" {
 		summary = "定时打卡完成"
 	}
-	if shouldNotify(plan.Schedule, run) {
-		summary = s.sendFailureNotice(plan.Schedule, run, summary)
-	}
 	if err := s.store.MarkScheduledRun(plan.OwnerID, today, finished, summary); err != nil {
 		s.logger.Printf("[scheduler] 用户 %d 保存定时结果失败: %v", plan.OwnerID, err)
 	}
@@ -220,37 +210,6 @@ func (s *Scheduler) setRunningOwner(ownerID uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.runningOwner = ownerID
-}
-
-func (s *Scheduler) sendFailureNotice(schedule store.Schedule, run store.Run, summary string) string {
-	if s.notifier == nil {
-		s.logger.Printf("[scheduler] 已开启失败通知，但邮件服务未配置")
-		return summary + "（失败通知未发送：邮件服务未配置）"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := s.notifier.NotifyFailure(ctx, schedule.NotifyEmail, run, schedule.MaxRetries); err != nil {
-		s.logger.Printf("[scheduler] 发送失败通知失败: %v", err)
-		return summary + "（失败通知发送失败）"
-	}
-	return summary + "（失败通知已发送）"
-}
-
-func shouldNotify(schedule store.Schedule, run store.Run) bool {
-	return schedule.NotifyEnabled && strings.TrimSpace(schedule.NotifyEmail) != "" && len(failedResults(run.Results)) > 0
-}
-
-func failedResults(results []store.AccountResult) []store.AccountResult {
-	out := make([]store.AccountResult, 0, len(results))
-	for _, result := range results {
-		switch result.Status {
-		case "success", "already_checked", "no_task":
-			continue
-		default:
-			out = append(out, result)
-		}
-	}
-	return out
 }
 
 func parseTimeOfDay(value string) (int, int, int, error) {

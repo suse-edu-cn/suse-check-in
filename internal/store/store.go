@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/mail"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +24,7 @@ const (
 	keyFileName    = "key"
 	dbFileName     = "state.db"
 	legacyFileName = "state.json"
-	schemaVersion  = 1
+	schemaVersion  = 2
 	maxRuns        = 200
 )
 
@@ -104,8 +103,6 @@ type Schedule struct {
 	AccountIDs           []int64    `json:"accountIds"`
 	MaxRetries           int        `json:"maxRetries"`
 	RetryIntervalMinutes int        `json:"retryIntervalMinutes"`
-	NotifyEnabled        bool       `json:"notifyEnabled"`
-	NotifyEmail          string     `json:"notifyEmail,omitempty"`
 	LastRunDate          string     `json:"lastRunDate,omitempty"`
 	LastRunAt            *time.Time `json:"lastRunAt,omitempty"`
 	LastResult           string     `json:"lastResult,omitempty"`
@@ -292,6 +289,14 @@ func migrate(db *sql.DB) error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS sessions (
+			token_hash TEXT PRIMARY KEY,
+			owner_id INTEGER NOT NULL,
+			user_json TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)`,
 	}
 	tx, err := db.Begin()
 	if err != nil {
@@ -432,17 +437,6 @@ func normalizeSchedule(in Schedule) (Schedule, error) {
 		return Schedule{}, invalid("重试间隔需在 1 到 60 分钟之间")
 	}
 	in.TimeOfDay = timeOfDay
-	in.NotifyEmail = strings.TrimSpace(in.NotifyEmail)
-	if in.NotifyEnabled && in.NotifyEmail == "" {
-		return Schedule{}, invalid("开启失败通知后必须填写通知邮箱")
-	}
-	if in.NotifyEmail != "" {
-		addr, err := mail.ParseAddress(in.NotifyEmail)
-		if err != nil || len(addr.Address) > 254 {
-			return Schedule{}, invalid("通知邮箱格式不正确")
-		}
-		in.NotifyEmail = addr.Address
-	}
 	return in, nil
 }
 

@@ -13,44 +13,60 @@
   <script type="module" src="/static/js/app.js"></script>
 </head>
 <body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-log-out" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+  </svg>
+
   <div id="boot" class="boot-screen">
-    <div class="boot-card"><span class="spinner" aria-hidden="true"></span><span>正在验证登录状态…</span></div>
+    <span class="spinner" aria-hidden="true"></span>
+    <span>正在验证登录状态…</span>
   </div>
 
   <section id="login-screen" class="login-screen" hidden>
-    <form id="login-form" class="login-card">
-      <div class="login-brand">
-        <span class="login-mark">SUSE</span>
-        <div>
-          <p class="eyebrow">SUSE CHECK-IN</p>
-          <h1>定时打卡</h1>
-          <p class="login-sub">使用 SUSE OAA 账号登录</p>
+    <div class="login-card">
+      <header class="login-head">
+        <div class="login-brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <h1>SUSE 定时打卡</h1>
         </div>
-      </div>
-      <label class="field">账号
-        <input id="login-account" type="text" autocomplete="username" placeholder="学号 / 用户名 / 邮箱" maxlength="128" required>
-      </label>
-      <label class="field">密码
-        <input id="login-password" type="password" autocomplete="current-password" maxlength="128" required>
-      </label>
-      <p id="login-error" class="error" role="alert" hidden></p>
-      <button id="login-submit" class="btn primary block" type="submit">登录</button>
-      <p class="login-hint">账号体系与 SUSE OAA 平台一致；access token 过期后会自动使用 refresh token 续期。</p>
-    </form>
+        <p class="login-sub">按设定时间自动完成 UIAS 与微信扫码签到</p>
+      </header>
+      <a id="oidc-login-btn" class="btn primary block login-cta" href="/api/auth/oidc/login" hidden>
+        <span>使用 SUSE OAA 账号登录</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+      </a>
+      <div id="login-divider" class="login-divider" hidden><span>或使用账号密码</span></div>
+      <form id="login-form" class="login-form">
+        <label class="field">账号
+          <input id="login-account" type="text" autocomplete="username" placeholder="学号 / 用户名 / 邮箱" maxlength="128" required>
+        </label>
+        <label class="field">密码
+          <input id="login-password" type="password" autocomplete="current-password" maxlength="128" required>
+        </label>
+        <p id="login-error" class="error" role="alert" hidden></p>
+        <button id="login-submit" class="btn block" type="submit">登录</button>
+      </form>
+      <p class="login-hint">账号体系与 SUSE OAA 平台一致</p>
+    </div>
   </section>
 
   <div id="app" class="app" hidden>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark">SUSE</span>
-        <div>
-          <p class="eyebrow">UIAS / 652 AUTOMATION</p>
-          <h1>定时打卡</h1>
-        </div>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <h1>SUSE 定时打卡</h1>
       </div>
       <div class="topbar-actions">
-        <span id="run-state" class="pill" role="status">加载中</span>
-        <button id="refresh-btn" class="icon-btn" type="button" title="刷新数据" aria-label="刷新数据">↻</button>
+        <span id="run-state" class="run-state off" role="status">加载中</span>
+        <button id="refresh-btn" class="icon-btn" type="button" title="刷新数据" aria-label="刷新数据">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+        </button>
         <div class="dropdown user-dropdown">
           <button id="user-menu-btn" class="user-trigger" type="button" data-menu-trigger aria-haspopup="menu" aria-expanded="false">
             <span id="user-avatar" class="user-avatar">?</span>
@@ -58,7 +74,7 @@
               <strong id="user-name">—</strong>
               <small id="user-role">—</small>
             </span>
-            <span class="chevron" aria-hidden="true"></span>
+            <svg class="icon user-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
           </button>
           <div id="user-menu" class="menu user-menu" role="menu" hidden>
             <div class="menu-meta">
@@ -66,98 +82,94 @@
               <span id="user-menu-sub">—</span>
             </div>
             <div class="menu-sep"></div>
-            <button id="logout-btn" class="menu-item danger" type="button" role="menuitem">退出登录</button>
+            <button id="logout-btn" class="menu-item" type="button" role="menuitem">
+              <svg class="icon" aria-hidden="true"><use href="#i-log-out"></use></svg>
+              退出登录
+            </button>
           </div>
         </div>
       </div>
     </header>
 
-    <div class="meta-strip">
-      <span class="meta-item"><span class="meta-dot"></span>OAA 账号登录</span>
-      <span class="meta-item">打卡密码本地加密</span>
-      <span class="meta-item">按校区随机点位</span>
-      <span id="meta-time" class="meta-item meta-time">—</span>
-    </div>
-
     <main class="dashboard">
       <article class="card status-card">
         <header class="card-head">
-          <div>
-            <p class="eyebrow">OVERVIEW · SCHEDULE</p>
-            <h2>运行状态与定时</h2>
-          </div>
+          <h2>运行状态</h2>
           <div class="card-head-actions">
-            <span id="schedule-state" class="badge neutral">未启用</span>
-            <button id="schedule-edit-btn" class="btn ghost small" type="button">编辑定时</button>
+            <button id="schedule-edit-btn" class="btn small" type="button">编辑定时</button>
           </div>
         </header>
-        <div class="status-hero">
-          <div class="status-main">
-            <div class="status-next">
-              <span class="status-label">下次执行</span>
-              <strong id="next-run">—</strong>
-              <span id="next-run-hint" class="status-hint">定时未启用</span>
-              <span id="scheduler-message" class="status-note">—</span>
-            </div>
-            <div class="status-last">
-              <span class="status-label">上次结果</span>
-              <span id="last-result">暂无记录</span>
-            </div>
+
+        <div class="time-board">
+          <div class="time-main">
+            <span class="time-label">下次执行</span>
+            <div class="time-value"><strong id="next-run">—</strong></div>
+            <p id="next-run-hint" class="time-hint">定时未启用</p>
+            <p id="scheduler-message" class="time-note"></p>
           </div>
-          <div class="progress" id="progress-wrap" hidden>
-            <div class="progress-bar"><progress id="progress-bar" max="100" value="0"></progress></div>
-            <p id="progress-text" class="muted"></p>
-          </div>
-          <div class="status-actions">
-            <button id="run-btn" class="btn primary" type="button">运行定时账号</button>
-            <span class="status-footnote">运行定时绑定的账号，手动运行不受定时开关限制</span>
+          <div class="time-last">
+            <span class="time-label">上次结果</span>
+            <p id="last-result" class="time-last-value">暂无记录</p>
           </div>
         </div>
-        <div class="stat-row">
-          <div class="stat"><span>打卡账号</span><strong id="stat-accounts">0</strong></div>
-          <div class="stat"><span>最近结果</span><strong id="stat-result">—</strong></div>
-          <div class="stat"><span>失败重试</span><strong id="stat-retry">—</strong></div>
-          <div class="stat"><span>失败通知</span><strong id="stat-notify">—</strong></div>
+
+        <div id="day-rail" class="day-rail" aria-hidden="true"></div>
+
+        <div class="progress" id="progress-wrap" hidden>
+          <progress id="progress-bar" max="100" value="0"></progress>
+          <p id="progress-text" class="progress-text"></p>
         </div>
-        <div class="field-label-row">
-          <span class="label">定时账号</span>
-          <span id="schedule-list-count" class="hint">0 个</span>
+
+        <div class="status-actions">
+          <button id="run-btn" class="btn primary" type="button">立即运行定时账号</button>
+          <span class="status-footnote">只运行已加入定时的账号，不要求定时已开启</span>
+        </div>
+
+        <dl class="stat-band">
+          <div class="stat"><dt>打卡账号</dt><dd id="stat-accounts">0</dd></div>
+          <div class="stat"><dt>最近结果</dt><dd id="stat-result">—</dd></div>
+          <div class="stat"><dt>失败重试</dt><dd id="stat-retry">—</dd></div>
+        </dl>
+
+        <div class="section-head">
+          <h3>定时账号</h3>
+          <span id="schedule-list-count" class="section-count">0 个</span>
         </div>
         <div id="schedule-list" class="schedule-list"></div>
       </article>
 
       <article class="card accounts-card">
         <header class="card-head">
-          <div>
-            <p class="eyebrow">ACCOUNTS</p>
-            <h2>打卡账号 <span id="accounts-count" class="count">0</span></h2>
-          </div>
-          <button id="add-account-btn" class="btn ghost small" type="button">添加账号</button>
+          <h2>打卡账号 <span id="accounts-count" class="count">0</span></h2>
+          <button id="add-account-btn" class="btn small" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+            添加账号
+          </button>
         </header>
         <div id="accounts" class="account-list"></div>
       </article>
 
       <article class="card runs-card">
         <header class="card-head">
-          <div>
-            <p class="eyebrow">ACTIVITY</p>
-            <h2>最近运行</h2>
-          </div>
+          <h2>最近运行</h2>
           <span class="card-note">最近 50 条</span>
         </header>
         <div id="runs" class="run-list"></div>
       </article>
     </main>
+
+    <footer class="app-footer">
+      <span id="meta-time">—</span>
+    </footer>
   </div>
 
   <dialog id="account-dialog" class="dialog account-dialog">
     <form id="account-form" class="dialog-form">
       <header class="dialog-head">
-        <div>
-          <p class="eyebrow">ACCOUNT</p>
-          <h2 id="account-dialog-title">添加打卡账号</h2>
-        </div>
-        <button id="account-cancel-x" class="icon-btn" type="button" title="关闭" aria-label="关闭">×</button>
+        <h2 id="account-dialog-title">添加打卡账号</h2>
+        <button id="account-cancel-x" class="icon-btn" type="button" title="关闭" aria-label="关闭">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
       </header>
 
       <div class="form-grid">
@@ -167,6 +179,7 @@
               <option value="password">账号密码</option>
               <option value="wechat">微信扫码</option>
             </select>
+            <svg class="icon select-caret" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
           </span>
         </label>
 
@@ -175,7 +188,7 @@
             <input id="account-student" type="text" autocomplete="username" maxlength="64" required>
           </label>
           <label class="field">密码
-            <input id="account-password" type="password" autocomplete="current-password" maxlength="128" placeholder="编辑时留空表示不修改">
+            <input id="account-password" type="password" autocomplete="current-password" maxlength="128" placeholder="UIAS 密码">
           </label>
           <label class="field">姓名（可选）
             <input id="account-name" type="text" maxlength="64">
@@ -189,12 +202,12 @@
               <img id="wechat-qr-image" alt="微信登录二维码" hidden>
             </div>
             <div class="qr-copy">
-              <span id="wechat-status-badge" class="badge neutral">未开始</span>
+              <span id="wechat-status-badge" class="state-text">未开始</span>
               <h3>微信扫码登录</h3>
               <p id="wechat-status-text">扫码成功后会自动获取学号与姓名，扫码凭证只保存在服务端。</p>
               <div class="qr-actions">
-                <button id="wechat-start" class="btn ghost small" type="button">获取二维码</button>
-                <button id="wechat-refresh" class="btn ghost small" type="button" hidden>刷新二维码</button>
+                <button id="wechat-start" class="btn small" type="button">获取二维码</button>
+                <button id="wechat-refresh" class="btn small" type="button" hidden>刷新二维码</button>
               </div>
             </div>
           </div>
@@ -215,6 +228,7 @@
               <option value="李白河">李白河</option>
               <option value="汇东">汇东</option>
             </select>
+            <svg class="icon select-caret" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
           </span>
         </label>
         <p id="campus-hint" class="info-note full"></p>
@@ -222,7 +236,7 @@
       </div>
 
       <footer class="dialog-actions">
-        <button id="account-cancel" class="btn ghost" type="button">取消</button>
+        <button id="account-cancel" class="btn" type="button">取消</button>
         <button id="account-save" class="btn primary" type="submit">保存账号</button>
       </footer>
     </form>
@@ -231,11 +245,10 @@
   <dialog id="schedule-dialog" class="dialog schedule-dialog">
     <form id="schedule-form" class="dialog-form">
       <header class="dialog-head">
-        <div>
-          <p class="eyebrow">SCHEDULE</p>
-          <h2>定时设置</h2>
-        </div>
-        <button id="schedule-close-x" class="icon-btn" type="button" title="关闭" aria-label="关闭">×</button>
+        <h2>定时设置</h2>
+        <button id="schedule-close-x" class="icon-btn" type="button" title="关闭" aria-label="关闭">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
       </header>
 
       <div class="form-grid">
@@ -256,19 +269,6 @@
           <input id="schedule-interval" type="number" min="1" max="60" step="1" required>
         </label>
 
-        <div class="setting-group full">
-          <label class="switch-row">
-            <span class="switch-copy">
-              <strong>失败时邮件通知</strong>
-              <small id="notify-hint">定时任务重试后仍失败时发送</small>
-            </span>
-            <input id="schedule-notify" type="checkbox">
-          </label>
-          <label class="field">通知邮箱
-            <input id="schedule-notify-email" type="email" maxlength="254" placeholder="name@example.com" autocomplete="email">
-          </label>
-        </div>
-
         <div class="full">
           <div class="field-label-row">
             <span class="label">参与定时的账号</span>
@@ -279,8 +279,8 @@
       </div>
 
       <footer class="dialog-actions">
-        <span id="schedule-dirty" class="tag warn" hidden>未保存</span>
-        <button id="schedule-cancel" class="btn ghost" type="button">取消</button>
+        <span id="schedule-dirty" class="dirty-note" hidden>未保存更改</span>
+        <button id="schedule-cancel" class="btn" type="button">取消</button>
         <button id="schedule-save" class="btn primary" type="submit">保存设置</button>
       </footer>
     </form>
@@ -288,17 +288,16 @@
 
   <dialog id="sample-dialog" class="dialog sample-dialog">
     <header class="dialog-head">
-      <div>
-        <p class="eyebrow">CAPTCHA SAMPLE</p>
-        <h2>验证码样本</h2>
-      </div>
-      <button id="sample-close" class="icon-btn" type="button" title="关闭" aria-label="关闭">×</button>
+      <h2>验证码样本</h2>
+      <button id="sample-close" class="icon-btn" type="button" title="关闭" aria-label="关闭">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+      </button>
     </header>
     <img id="sample-image" alt="验证码样本" hidden>
     <p id="sample-error" class="error"></p>
   </dialog>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <noscript><p class="notice">需要启用 JavaScript 才能使用本页面。</p></noscript>
 </body>
 </html>
